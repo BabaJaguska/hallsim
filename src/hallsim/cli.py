@@ -680,7 +680,7 @@ def _echo_neighbour(hit, roles=None):
         click.echo(f"      species roles      {roles}")
 
 
-@supply.command("find")
+@supply.command("find-models")
 @click.argument("query", nargs=-1, required=True)
 @click.option(
     "--species",
@@ -728,7 +728,7 @@ def _echo_neighbour(hit, roles=None):
     "calls)",
 )
 @_citation_options
-def find(
+def find_models(
     query,
     pattern,
     roles,
@@ -753,15 +753,15 @@ def find(
     plainest attachment point). Each query term is searched separately and
     the hits are pooled.
 
-        supply find NFkB inflammation --species '\bIL6\b|\bCXCL8\b'
-        supply find lactate --species '\blactate\b' --role produces
+        supply find-models NFkB inflammation --species '\bIL6\b|\bCXCL8\b'
+        supply find-models lactate --species '\blactate\b' --role produces
 
     `--expand N` takes the first N papers found, and `--seed` any paper by
     hand, one hop through the citation graph; what that reaches is
     screened the same way and listed with the seed and direction that
     reached it.
 
-        supply find exercise glucose --species '\bglucose\b' --expand 3
+        supply find-models exercise glucose --species '\bglucose\b' --expand 3
 
     Every candidate yields a row, including the ones that could not be
     screened: `qualitative` is an SBML-qual logical model,
@@ -942,7 +942,7 @@ def discover(
     """Find model papers and follow their code links.
 
     For a topic with no deposit: the papers, then the repositories they
-    cite, classified by what they hold. No output filter, unlike `find`.
+    cite, classified by what they hold. No output filter, unlike `find-models`.
 
     supply discover "Down syndrome" --alias "trisomy 21" --web
 
@@ -1392,7 +1392,7 @@ def find_papers(
     "--source",
     default="biomodels",
     show_default=True,
-    help="the repository MODEL is an id in, as `supply find` lists it: "
+    help="the repository MODEL is an id in, as `supply find-models` lists it: "
     "biomodels, jws, modeldb, physiome, biosimulations, europepmc",
 )
 def screen(model, t_end, source):

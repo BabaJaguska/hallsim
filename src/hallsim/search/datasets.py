@@ -1573,16 +1573,18 @@ _ATLAS_CONTRAST = re.compile(
 _ATLAS_ACCESSION = re.compile(r"^E-GEOD-(\d+)$")
 
 
-def atlas_experiments(refresh: bool = False) -> list[dict]:
+def _build_atlas_index() -> list[dict]:
+    listing = get_json(f"{ATLAS}/json/experiments", {}, 120.0)
+    return listing.get("experiments", [])
+
+
+def atlas_experiments(refresh: bool = False, wait: bool = False) -> list[dict]:
     """Every Expression Atlas experiment — accession, description, species,
     technology, declared factors — from the one listing the site serves,
-    cached like a repository index."""
+    cached like a repository index. ``wait`` for the current listing when
+    enumerating; a search takes the copy held."""
     return cached_index(
-        "expression-atlas",
-        lambda: get_json(f"{ATLAS}/json/experiments", {}, 120.0).get(
-            "experiments", []
-        ),
-        refresh=refresh,
+        "expression-atlas", _build_atlas_index, refresh=refresh, wait=wait
     )
 
 
@@ -1774,7 +1776,7 @@ def iter_expression_atlas(
     *, designs: bool = True, timeout: float = 60.0, pause: float = 0.2
 ):
     """Every Atlas experiment, designs read for those declaring time."""
-    for rec in atlas_experiments():
+    for rec in atlas_experiments(wait=True):
         yield _atlas_candidate(rec, designs=designs, timeout=timeout)
         if designs:
             time.sleep(pause)

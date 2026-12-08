@@ -514,3 +514,105 @@ def test_biomodel_download_falls_back_to_the_records_main_file(monkeypatch):
     assert text == "<sbml/>"
     assert len(served["urls"]) == 2
     assert "Csikasz-Nagy2006.xml" in served["urls"][1]
+
+
+def test_the_modeldb_index_is_one_request_per_property(monkeypatch):
+    """Each property comes for every model at once and is joined to the id
+    list by position."""
+    tag = {"value": [{"object_id": 1, "object_name": "Hippocampus"}]}
+    served = {
+        "": [279, 2487],
+        "/name": ["CA1 pyramidal neuron", "Granule cell"],
+        "/modeling_application": [
+            {"value": [{"object_id": 2, "object_name": "NEURON"}]},
+            None,
+        ],
+        "/notes": [{"value": "back-propagation"}, None],
+        "/region": [tag, None],
+    }
+    asked = []
+
+    def get_json(url, params, timeout):
+        asked.append(url[len(models.MODELDB_API) :])
+        return served.get(asked[-1], [None, None])
+
+    monkeypatch.setattr(models, "get_json", get_json)
+    monkeypatch.setattr(
+        models,
+        "fetch_many",
+        lambda urls, **kw: [get_json(u, {}, 0) for u in urls],
+    )
+    assert models._build_modeldb_index() == [
+        {
+            "id": "279",
+            "name": "CA1 pyramidal neuron",
+            "app": "NEURON",
+            "text": "back-propagation   Hippocampus   ",
+        },
+        {"id": "2487", "name": "Granule cell", "app": "", "text": " " * 6},
+    ]
+    assert len(asked) == 2 + 2 + len(models.MODELDB_TEXT)
+    assert asked[0] == asked[-1] == ""
+
+
+def test_a_modeldb_build_that_straddles_a_change_is_refused(monkeypatch):
+    """The property lists carry no ids, so a model added while they are
+    read would shift every later model's text onto its neighbour."""
+    listings = iter([[1, 2], [1, 2, 3]])
+    monkeypatch.setattr(
+        models, "get_json", lambda url, params, timeout: next(listings)
+    )
+    monkeypatch.setattr(
+        models, "fetch_many", lambda urls, **kw: [["a", "b"] for _ in urls]
+    )
+    with pytest.raises(RuntimeError, match="changed while they were read"):
+        models._build_modeldb_index()
+
+
+def test_jws_answers_from_its_own_search_until_the_index_is_held(monkeypatch):
+    """With no index the repository's name, species and reaction searches
+    answer: every term must find the model, the constraint-based are
+    dropped as from the index, and only what is returned is read in full."""
+
+    def row(slug, cbm=False):
+        return {"slug": slug, "name": slug, "cbm": cbm, "status": "CURATED"}
+
+    served = {
+        ("", "atp"): [],
+        ("species/", "atp"): [row("teusink"), row("albert1"), row("fba1", 1)],
+        ("reactions/", "atp"): [row("teusink")],
+        ("", "hexokinase"): [],
+        ("species/", "hexokinase"): [],
+        ("reactions/", "hexokinase"): [row("teusink"), row("fba1", 1)],
+    }
+
+    def get_json(url, params, timeout):
+        return served[url[len(models.JWS_MODELS) :], params["search"]]
+
+    read = []
+
+    def fetch_many(urls, **kw):
+        read.extend(urls)
+        return [
+            (
+                {"title": "Can yeast glycolysis be understood"}
+                if u.endswith("/manuscript/")
+                else {"species_set": ["ATP", "G6P"]}
+            )
+            for u in urls
+        ]
+
+    monkeypatch.setattr(models, "cached_index", lambda *a, **k: [])
+    monkeypatch.setattr(models, "get_json", get_json)
+    monkeypatch.setattr(models, "fetch_many", fetch_many)
+    (hit,) = models.search_jws("atp hexokinase")
+    assert (hit.id, hit.name) == (
+        "teusink",
+        "Can yeast glycolysis be understood",
+    )
+    assert hit.description == "ATP G6P" and hit.curated
+    assert read == [
+        f"{models.JWS_MODELS}teusink/",
+        f"{models.JWS_MODELS}teusink/manuscript/",
+    ]
+    assert [c.id for c in models.search_jws("atp")] == ["teusink", "albert1"]

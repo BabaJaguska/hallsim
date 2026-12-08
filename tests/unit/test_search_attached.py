@@ -158,16 +158,14 @@ def test_the_petab_index_is_built_from_the_tree(monkeypatch):
     tree = {
         "tree": [
             {"path": "README.md"},
-            {
-                "path": "Benchmark-Models/Boehm_JProteomeRes2014/Boehm_JProteomeRes2014.yaml"
-            },
-            {
-                "path": "Benchmark-Models/Boehm_JProteomeRes2014/measurementData_Boehm.tsv"
-            },
-            {
-                "path": "Benchmark-Models/Boehm_JProteomeRes2014/model_Boehm.xml"
-            },
-            {"path": "Benchmark-Models/Broken_2020/Broken_2020.yaml"},
+            {"path": "problems/Boehm_JProteomeRes2014/metadata.yaml"},
+            {"path": "problems/Boehm_JProteomeRes2014/v1"},
+            {"path": "problems/Boehm_JProteomeRes2014/v1/problem.yaml"},
+            {"path": "problems/Boehm_JProteomeRes2014/v1/measurements.tsv"},
+            {"path": "problems/Boehm_JProteomeRes2014/v1/model.xml"},
+            {"path": "problems/Boehm_JProteomeRes2014/v2/problem.yaml"},
+            {"path": "problems/Broken_2020/v1/problem.yaml"},
+            {"path": "problems/NoYaml_2021/v1/model.xml"},
         ]
     }
     monkeypatch.setattr(
@@ -195,19 +193,18 @@ def test_the_petab_index_is_built_from_the_tree(monkeypatch):
     def load(url):
         if "Broken" in url:
             raise ValueError("no such problem")
-        assert url.endswith(
-            "/Boehm_JProteomeRes2014/Boehm_JProteomeRes2014.yaml"
-        )
+        assert url.endswith("/problems/Boehm_JProteomeRes2014/v1/problem.yaml")
         return problem
 
     monkeypatch.setattr(attached, "load_problem", load)
     monkeypatch.setattr(
-        attached, "cached_index", lambda name, build, refresh=False: build()
+        attached, "cached_index", lambda name, build, **kw: build()
     )
     (cand,) = attached.petab_problems()  # the broken problem is skipped
     assert (
         cand.source == "petab" and cand.accession == "Boehm_JProteomeRes2014"
     )
+    assert cand.files == ("problem.yaml", "measurements.tsv", "model.xml")
     assert cand.design == Design(
         arms=("condition1",),
         per_arm=(("condition1", (0.0, 2.5, 5.0)),),

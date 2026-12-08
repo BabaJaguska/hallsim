@@ -299,12 +299,12 @@ model: screen anything selected with `simulate screen`.
 
 A paper's descendants and its fitting data are reached through the citation
 graph rather than the text (`hallsim.search.citations`). `--expand N` on
-`supply find` or `supply find-papers` takes the first N papers found, and
+`supply find-models` or `supply find-papers` takes the first N papers found, and
 `--seed` any PMID, PMC id or DOI, one hop through Europe PMC's and
 OpenAlex's citation lists, `cited-by`, `cites` or both, capped per seed and
 most-cited first. What that reaches passes the same screens as a first
 round — the repositories its text links, what each holds, its supplement's
-model files and, in `supply find`, the species roles — and only a paper the
+model files and, in `supply find-models`, the species roles — and only a paper the
 screen finds something in is listed, with the seed and direction that
 reached it. A paper whose text is closed is matched the other way round:
 the GitHub repositories whose README names its DOI.
@@ -386,13 +386,26 @@ the answer.
 
 ### On-disk caches
 
-Three, all under `~/.cache/hallsim/`, all safe to delete:
+Four, all under `~/.cache/hallsim/`, all safe to delete:
 
 | path | holds | keyed on |
 |---|---|---|
+| `discovery/` | a search index per repository that has to be listed whole to be searched | the repository's name |
 | `biomodels/` | SBML downloaded by ID | the BioModels ID |
 | `converted/` | function-expanded and event-stripped SBML | the source file's size and mtime |
 | `jax/` | XLA's compiled executables, reused across processes | JAX's own hash of the computation |
+
+A search never downloads an index. It answers from the copy held, and one
+older than 30 days is rebuilt by a detached process that outlives the
+command. On a machine with no copy yet, JWS Online answers through its own
+name, species and reaction searches until its index lands, the PEtab
+collection and Expression Atlas answer from the dated snapshot in
+`search/snapshots/` (their terms are in `NOTICE.md` there), and the rest
+contribute nothing until their download lands. Each case is
+logged, and `find_models` and `find_data` return it under `notices` beside
+`hits` (`fetch.index_notice`). An enumeration of a whole repository, as the
+census runs, waits for the current listing instead
+(`cached_index(wait=True)`).
 
 Writes are atomic, so concurrent processes never read a partial file. Set
 `HALLSIM_COMPILATION_CACHE_DIR` to relocate the compile cache, or to `off` to

@@ -34,7 +34,7 @@ simulate demo stiffness
 
 The README stays short on this; the detail lives here.
 
-`supply find <query>` searches BioModels, JWS Online, ModelDB,
+`supply find-models <query>` searches BioModels, JWS Online, ModelDB,
 BioSimulations, Physiome and Europe PMC supplements from one call, and lists
 each hit by the role a quantity plays in its rate laws rather than by what it
 mentions — `--species` takes a regex matched against species id and display

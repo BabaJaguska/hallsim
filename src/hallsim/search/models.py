@@ -427,47 +427,67 @@ def search_by_gene(
 MODELDB_API = "https://modeldb.science/api/v1/models"
 
 
+#: The model properties the index reads, each served for every model at
+#: once: ``/models/<property>`` is a list in the order of ``/models``.
+MODELDB_TEXT = (
+    "notes",
+    "model_concept",
+    "model_type",
+    "region",
+    "neurons",
+    "currents",
+    "receptors",
+)
+
+
+def _modeldb_text(value) -> str:
+    """A property as text. ModelDB serves a bare string for ``name``,
+    ``{"value": ...}`` for the rest with a string for free text and a list
+    of tagged objects for a controlled vocabulary, and ``null`` where a
+    model has no entry."""
+    if isinstance(value, dict):
+        value = value.get("value")
+    if isinstance(value, str):
+        return value
+    return " ".join(
+        v.get("object_name", "") for v in (value or []) if isinstance(v, dict)
+    )
+
+
 def _build_modeldb_index() -> list[dict]:
-    ids = get_json(MODELDB_API, {}, 60.0)
-    log.info("modeldb: hydrating %d records (one-time, cached)", len(ids))
-    records = fetch_many([f"{MODELDB_API}/{i}" for i in ids], timeout=30.0)
-    out = []
-    for rec in records:
-        if not rec:
-            continue
+    """Id, name, application and searchable text for every ModelDB model,
+    one request per property.
 
-        def names(field):
-            """ModelDB wraps every attribute as ``{"value": ..., "attr_id":
-            N}``, and the value is a list of tagged objects for a controlled
-            vocabulary but a bare string for free text."""
-            value = (rec.get(field) or {}).get("value")
-            if isinstance(value, str):
-                return value
-            return " ".join(
-                v.get("object_name", "")
-                for v in (value or [])
-                if isinstance(v, dict)
-            )
-
-        out.append(
-            {
-                "id": str(rec.get("id")),
-                "name": rec.get("name", ""),
-                "app": names("modeling_application"),
-                "text": " ".join(
-                    [
-                        names("notes"),
-                        names("model_concept"),
-                        names("model_type"),
-                        names("region"),
-                        names("neurons"),
-                        names("currents"),
-                        names("receptors"),
-                    ]
-                ),
-            }
+    The property lists carry no ids and are joined to ``/models`` by
+    position, an order ModelDB keeps only until a model is added or the
+    server restarts. The ids are therefore read before and after, and a
+    build that straddles a change is refused rather than cached with one
+    model's text on another."""
+    properties = ("name", "modeling_application", *MODELDB_TEXT)
+    ids = get_json(MODELDB_API, {}, 120.0)
+    columns = fetch_many(
+        [f"{MODELDB_API}/{p}" for p in properties], timeout=120.0
+    )
+    lengths = [len(c) if c else 0 for c in columns]
+    if lengths != [len(ids)] * len(columns) or ids != get_json(
+        MODELDB_API, {}, 120.0
+    ):
+        raise RuntimeError(
+            f"modeldb: {len(ids)} ids against property lists of {lengths}, "
+            f"or the id list changed while they were read"
         )
-    return out
+    column = dict(zip(properties, columns))
+    return [
+        {
+            "id": str(ident),
+            "name": _modeldb_text(column["name"][i]),
+            "app": _modeldb_text(column["modeling_application"][i]),
+            "text": " ".join(
+                _modeldb_text(column[p][i]) for p in MODELDB_TEXT
+            ),
+        }
+        for i, ident in enumerate(ids)
+    ]
 
 
 def search_modeldb(
@@ -695,8 +715,9 @@ def _build_jws_index() -> list[dict]:
     """Slug, species, reactions and citation for every JWS Online model.
 
     JWS serves a listing and per-model detail, with the manuscript on a third
-    endpoint, so searchable text has to be assembled once and cached — the
-    same shape as the ModelDB index.
+    endpoint, and its own search covers names, species and reactions but
+    not the paper, so the text a topic query needs is assembled once and
+    cached.
     """
     listing = get_json(JWS_MODELS, {}, 60.0)
     # The listing repeats a slug once per model version — the beuke* family
@@ -720,39 +741,98 @@ def _build_jws_index() -> list[dict]:
             f"refusing to cache a partial index"
         )
     # A model with no linked paper 404s here, so these are allowed to be
-    # sparse in a way the detail fetch is not.
-    papers = fetch_many(
-        [f"{JWS_MODELS}{s}/manuscript/" for s in slugs],
-        timeout=30.0,
-        workers=JWS_WORKERS,
+    # sparse in a way the detail fetch is not. A model whose own record JWS
+    # could not serve is not asked for its paper: that fails the same way.
+    served = [s for s, d in zip(slugs, details) if d]
+    papers = dict(
+        zip(
+            served,
+            fetch_many(
+                [f"{JWS_MODELS}{s}/manuscript/" for s in served],
+                timeout=30.0,
+                workers=JWS_WORKERS,
+            ),
+        )
     )
     log.info(
         "jws: %d/%d records, %d with a linked paper",
         hydrated,
         len(slugs),
-        sum(1 for p in papers if p),
+        sum(1 for p in papers.values() if p),
     )
-    out = []
-    for base, detail, paper in zip(listing, details, papers):
-        d, m = detail or {}, paper or {}
-        out.append(
-            {
-                "slug": base["slug"],
-                "name": d.get("name") or base.get("slug", ""),
-                "cbm": bool(base.get("cbm") or d.get("cbm")),
-                "status": base.get("status", ""),
-                "title": m.get("title") or "",
-                "authors": " ".join(
-                    a.get("family_name", "") for a in (m.get("authors") or [])
-                ),
-                "year": m.get("year"),
-                "pubmed": m.get("pm_id"),
-                "doi": m.get("doi") or "",
-                "species": " ".join(d.get("species_set") or []),
-                "reactions": " ".join(d.get("reaction_set") or []),
-            }
-        )
-    return out
+    return [
+        _jws_record(base, detail, papers.get(base["slug"]))
+        for base, detail in zip(listing, details)
+    ]
+
+
+def _jws_record(base: dict, detail: dict | None, paper: dict | None) -> dict:
+    """One model as the index holds it, from its listing row, its detail
+    record and its manuscript record."""
+    d, m = detail or {}, paper or {}
+    return {
+        "slug": base["slug"],
+        "name": d.get("name") or base.get("slug", ""),
+        "cbm": bool(base.get("cbm") or d.get("cbm")),
+        "status": base.get("status", ""),
+        "title": m.get("title") or "",
+        "authors": " ".join(
+            a.get("family_name", "") for a in (m.get("authors") or [])
+        ),
+        "year": m.get("year"),
+        "pubmed": m.get("pm_id"),
+        "doi": m.get("doi") or "",
+        "species": " ".join(d.get("species_set") or []),
+        "reactions": " ".join(d.get("reaction_set") or []),
+    }
+
+
+#: JWS Online's own searches, each ``?search=<term>``: the listing by model
+#: name, then the models holding a species or a reaction of that name.
+JWS_SEARCHES = ("", "species/", "reactions/")
+
+
+def _jws_live(query: str) -> list[tuple[int, dict]]:
+    """Listing rows for what JWS Online's own search returns, scored by how
+    many of a term's searches found the model; every term must find it, as
+    in :func:`term_score`. This answers until the index is on this machine.
+    It cannot match a paper's title or authors, which JWS does not search."""
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    terms = [t for t in query.split() if t]
+    asks = [(term, kind) for term in terms for kind in JWS_SEARCHES]
+
+    def ask(a):
+        return get_json(f"{JWS_MODELS}{a[1]}", {"search": a[0]}, 30.0)
+
+    with ThreadPoolExecutor(max_workers=JWS_WORKERS) as pool:
+        answers = list(pool.map(ask, asks))
+    rows: dict[str, dict] = {}
+    found: dict[str, Counter] = {}
+    for (term, _), answer in zip(asks, answers):
+        for row in answer:
+            if row.get("slug"):
+                rows.setdefault(row["slug"], row)
+                found.setdefault(row["slug"], Counter())[term] += 1
+    return [
+        (sum(count.values()), rows[slug])
+        for slug, count in found.items()
+        if len(count) == len(terms)
+    ]
+
+
+def _jws_hydrated(rows: list[dict]) -> list[dict]:
+    """Listing rows as index records, each with its detail and manuscript."""
+    slugs = [r["slug"] for r in rows]
+    fetched = fetch_many(
+        [f"{JWS_MODELS}{s}/" for s in slugs]
+        + [f"{JWS_MODELS}{s}/manuscript/" for s in slugs],
+        timeout=30.0,
+        workers=JWS_WORKERS,
+    )
+    details, papers = fetched[: len(slugs)], fetched[len(slugs) :]
+    return [_jws_record(*parts) for parts in zip(rows, details, papers)]
 
 
 def search_jws(
@@ -777,49 +857,45 @@ def search_jws(
     solved by linear programming rather than integrated, so they are dropped.
     """
     index = cached_index("jws", _build_jws_index, refresh=refresh)
-    scored = []
-    for rec in index:
-        if rec.get("cbm"):
-            continue
-        status = rec.get("status", "")
-        if curated_only and status.upper() != "CURATED":
-            continue
-        score = term_score(
-            query,
-            *(
-                str(rec.get(k, ""))
-                for k in (
-                    "slug",
-                    "name",
-                    "title",
-                    "authors",
-                    "species",
-                    "reactions",
-                )
-            ),
-        )
-        if not score:
-            continue
-        scored.append(
-            (
-                score,
-                ModelCandidate(
-                    source="jws",
-                    id=rec["slug"],
-                    name=rec.get("title") or rec.get("name", ""),
-                    format="SBML",
-                    url=f"https://jjj.bio.vu.nl/models/{rec['slug']}/",
-                    curated=status.upper() == "CURATED",
-                    curation=status,
-                    submitter=rec.get("authors") or None,
-                    description=rec.get("species", ""),
-                ),
-            )
-        )
+    fields = ("slug", "name", "title", "authors", "species", "reactions")
+    if index:
+        scored = [
+            (term_score(query, *(str(rec.get(k, "")) for k in fields)), rec)
+            for rec in index
+        ]
+    else:
+        scored = _jws_live(query)
+    kept = [
+        (score, rec)
+        for score, rec in scored
+        if score
+        and not rec.get("cbm")
+        and not (curated_only and rec.get("status", "").upper() != "CURATED")
+    ]
+    kept.sort(key=lambda sr: -sr[0])
+    records = [rec for _, rec in kept[:limit]]
+    if not index:
+        records = _jws_hydrated(records)
     log.info(
-        "jws '%s': %d candidates of %d indexed", query, len(scored), len(index)
+        "jws '%s': %d candidates of %s",
+        query,
+        len(kept),
+        f"{len(index)} indexed" if index else "its own search",
     )
-    return _ranked(scored, limit)
+    return [
+        ModelCandidate(
+            source="jws",
+            id=rec["slug"],
+            name=rec.get("title") or rec.get("name", ""),
+            format="SBML",
+            url=f"https://jjj.bio.vu.nl/models/{rec['slug']}/",
+            curated=rec.get("status", "").upper() == "CURATED",
+            curation=rec.get("status", ""),
+            submitter=rec.get("authors") or None,
+            description=rec.get("species", ""),
+        )
+        for rec in records
+    ]
 
 
 def _search_europepmc(*a, **kw):

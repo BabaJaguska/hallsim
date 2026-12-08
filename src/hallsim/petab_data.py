@@ -166,10 +166,9 @@ class PetabDataset(MeasuredDataset):
     @classmethod
     def from_benchmark(cls, problem: str) -> "PetabDataset":
         """Build from a problem in the PEtab benchmark collection by name."""
-        from hallsim.search.attached import PETAB_RAW
+        from hallsim.search.attached import petab_yaml_url
 
-        base = f"{PETAB_RAW}/Benchmark-Models/{problem}"
-        return cls.from_yaml(f"{base}/{problem}.yaml", name=problem)
+        return cls.from_yaml(petab_yaml_url(problem), name=problem)
 
     def times(self, condition: str | None = None) -> list[float]:
         """The timepoints a condition carries, in order. Takes its id or its

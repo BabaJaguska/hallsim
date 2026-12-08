@@ -516,7 +516,7 @@ def repository_files(
 def classify_repository(
     pointer: str, forge: str = "github", *, timeout: float = 30.0
 ) -> ModelCandidate:
-    """What a cited repository holds, as a candidate ``supply find`` can
+    """What a cited repository holds, as a candidate ``supply find-models`` can
     list beside the deposits: ``importable:<format>`` when a file an
     importer reads is there (judged by suffix), ``source:<language>`` when
     the model exists only as code to translate, ``organisation`` for an

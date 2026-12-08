@@ -6,15 +6,23 @@ for the keyless services that answer 429 under load, a concurrent fetch
 for the index builds that are thousands of small requests, and a disk
 cache under :data:`CACHE_ROOT` for what is worth keeping — a repository's
 index, a deposit's file list, an ontology lookup.
+
+An index is answered from what this machine already holds: the cached
+copy, or the snapshot shipped under :data:`SNAPSHOT_DIR`. One past its
+time is rebuilt by a detached process while the search goes on.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import importlib
 import json
 import logging
 import os
 import random
+import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -30,6 +38,12 @@ USER_AGENT = "hallsim-search"
 CACHE_ROOT = Path.home() / ".cache" / "hallsim"
 
 CACHE_TTL_DAYS = 30.0
+#: Index snapshots shipped with the package, ``<name>_<date>.json.gz``: what
+#: a search reads before this machine has built the index itself.
+SNAPSHOT_DIR = Path(__file__).resolve().parent / "snapshots"
+#: How long a background rebuild holds its lock, running or failed, before
+#: another may start.
+REFRESH_RETRY_SECONDS = 3600.0
 INDEX_WORKERS = 16
 #: Tries per URL during an index build, backing off between them.
 INDEX_ATTEMPTS = 4
@@ -100,40 +114,186 @@ def index_path(name: str) -> Path:
     return cache_dir("discovery") / f"{name}.json"
 
 
+def shipped_index_path(name: str) -> Path | None:
+    """The newest snapshot of index ``name`` shipped with the package."""
+    day = "-".join(("[0-9]" * 4, "[0-9]" * 2, "[0-9]" * 2))
+    snapshots = sorted(SNAPSHOT_DIR.glob(f"{name}_{day}.json.gz"))
+    return snapshots[-1] if snapshots else None
+
+
+def held_index(name: str) -> list[dict] | None:
+    """Index ``name`` as this machine holds it: the cached copy, else the
+    shipped snapshot, else ``None``."""
+    path = index_path(name)
+    if path.exists():
+        return json.loads(path.read_text())
+    shipped = shipped_index_path(name)
+    if shipped is None:
+        return None
+    with gzip.open(shipped, "rt", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def builder_reference(build) -> str:
+    """``module:function`` for an index builder, the form a detached
+    process imports it by. A builder is therefore a module-level function."""
+    module, name = build.__module__, getattr(build, "__qualname__", "")
+    if getattr(sys.modules.get(module), name, None) is not build:
+        raise TypeError(
+            f"index builder {build!r} is not a module-level function, so "
+            f"a background refresh could not import it"
+        )
+    return f"{module}:{name}"
+
+
+def _built(build) -> list[dict]:
+    records = build()
+    if not records:
+        raise RuntimeError("the build returned no records")
+    return records
+
+
+def _refresh_lock(path: Path) -> Path:
+    return path.with_suffix(".refreshing")
+
+
+def refresh_index(reference: str, path: str | Path) -> None:
+    """Build the index ``reference`` names (``module:function``) and write
+    it at ``path``: what :func:`start_refresh` runs in its own process. A
+    failure leaves its reason in the lock file, which holds off the next
+    attempt for :data:`REFRESH_RETRY_SECONDS`."""
+    path = Path(path)
+    lock = _refresh_lock(path)
+    module, _, name = reference.partition(":")
+    try:
+        records = _built(getattr(importlib.import_module(module), name))
+        atomic_write(path, json.dumps(records).encode())
+    except Exception as exc:
+        lock.write_text(f"{time.ctime()}: {exc!r}\n")
+        raise
+    lock.unlink(missing_ok=True)
+
+
+_REFRESH = (
+    "import sys; from hallsim.search.fetch import refresh_index; "
+    "refresh_index(sys.argv[1], sys.argv[2])"
+)
+
+
+def start_refresh(name: str, build) -> bool:
+    """Rebuild index ``name`` in a detached process that outlives this
+    one, unless a rebuild is running or failed within
+    :data:`REFRESH_RETRY_SECONDS`. Returns whether one was started."""
+    path = index_path(name)
+    lock = _refresh_lock(path)
+    try:
+        if time.time() - lock.stat().st_mtime < REFRESH_RETRY_SECONDS:
+            return False
+        lock.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+    except FileExistsError:
+        return False
+    subprocess.Popen(
+        [sys.executable, "-c", _REFRESH, builder_reference(build), str(path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return True
+
+
+def _is_fresh(path: Path, ttl_days: float) -> bool:
+    return (
+        path.exists()
+        and (time.time() - path.stat().st_mtime) < ttl_days * 86400.0
+    )
+
+
+def index_notice(name: str, ttl_days: float = CACHE_TTL_DAYS) -> str | None:
+    """What whoever reads a search should be told about index ``name``:
+    how old the copy that answered is, and whether its rebuild is
+    underway or failed. ``None`` for a fresh index and for a name no
+    index has ever been asked under, which is every source searched
+    live."""
+    path = index_path(name)
+    if _is_fresh(path, ttl_days):
+        return None
+    lock = _refresh_lock(path)
+    try:
+        waiting = time.time() - lock.stat().st_mtime < REFRESH_RETRY_SECONDS
+        failure = lock.read_text().strip()
+    except FileNotFoundError:
+        waiting, failure = False, ""
+    shipped = shipped_index_path(name)
+    if path.exists():
+        made = time.strftime("%Y-%m-%d", time.localtime(path.stat().st_mtime))
+        held = f"the {name} index is from {made}"
+    elif shipped is not None:
+        made = shipped.name[len(name) + 1 : -len(".json.gz")]
+        held = f"the {name} index is the {made} snapshot shipped with hallsim"
+    elif waiting or failure:
+        held = (
+            f"no {name} index on this machine yet, so this search may be "
+            f"missing hits from {name}"
+        )
+    else:
+        return None
+    if failure:
+        return f"{held}; its last rebuild failed ({failure})"
+    if waiting:
+        return f"{held}; a new one is downloading in the background"
+    return f"{held}; a rebuild starts with the next search"
+
+
 def cached_index(
     name: str,
     build: "callable",
     ttl_days: float = CACHE_TTL_DAYS,
     refresh: bool = False,
+    wait: bool = False,
 ) -> list[dict]:
-    """``build()``'s records, cached on disk at :func:`index_path`.
+    """Index ``name``, answered from what this machine holds.
 
-    Rebuilt when older than ``ttl_days`` or when ``refresh``. A build failure
-    with a stale cache present returns the stale cache rather than nothing —
-    a repository being down should degrade the search, not empty it. A build
-    that returns nothing counts as a failure: an empty listing is what a
-    repository serves while it is warming up, and cached it would read as
-    the repository holding nothing for a month.
+    A search never downloads. The cached copy at :func:`index_path` is
+    returned as it is, and so is the shipped snapshot where there is no
+    cached copy; with neither, the answer is empty and the caller may
+    fall back on the repository's own search. Anything but a copy
+    younger than ``ttl_days`` sets off :func:`start_refresh` and logs
+    :func:`index_notice`, which a front end also hands to its reader.
+
+    ``build`` runs in this process only for a caller that cannot use a
+    partial answer: ``wait`` when the copy held is past its time, as an
+    enumeration of a whole repository needs, and ``refresh`` always. Its
+    failure then falls back on what is held: a repository being down
+    should degrade the search, not empty it. A build that returns nothing
+    counts as a failure: an empty listing is what a repository serves
+    while it is warming up, and cached it would read as the repository
+    holding nothing for a month.
     """
+    builder_reference(build)
     path = index_path(name)
-    fresh = (
-        path.exists()
-        and (time.time() - path.stat().st_mtime) < ttl_days * 86400.0
-    )
-    if fresh and not refresh:
-        return json.loads(path.read_text())
+    fresh = _is_fresh(path, ttl_days)
+    if not refresh and (fresh or not wait):
+        if not fresh:
+            start_refresh(name, build)
+            log.warning("%s", index_notice(name, ttl_days))
+        return held_index(name) or []
     try:
-        records = build()
-        if not records:
-            raise RuntimeError("the build returned no records")
+        records = _built(build)
     except Exception as exc:
-        if path.exists():
-            log.warning(
-                "%s index rebuild failed (%s); using stale cache", name, exc
-            )
-            return json.loads(path.read_text())
-        raise
-    path.write_text(json.dumps(records))
+        held = held_index(name)
+        if held is None:
+            raise
+        log.warning(
+            "%s index rebuild failed (%s); using the copy held", name, exc
+        )
+        return held
+    atomic_write(path, json.dumps(records).encode())
+    _refresh_lock(path).unlink(missing_ok=True)
     log.info("%s index built: %d records -> %s", name, len(records), path)
     return records
 
@@ -155,18 +315,28 @@ def fetch_many(
     status-code allowlist would drop two thirds of that index on the floor and
     still look like a complete build. Callers must therefore check how many
     rows came back None; :func:`cached_index` writes whatever it is handed.
+    A client error a retry would only repeat, a 404 above all, is taken as
+    the answer at once.
 
     Stragglers get a final serial pass. Retrying in place keeps every worker
     hammering a source that is shedding load, and JWS's failures were measured
     to be transient rather than per-URL: the same 40 URLs that failed 29 times
-    inside a concurrent batch all succeeded when spaced out.
+    inside a concurrent batch all succeeded when spaced out. That pass asks
+    each once: spaced out, overload has cleared, and a record still failing
+    is one the repository cannot serve. JWS answers 500 for thirty such
+    models, and backing off on each again was ten minutes of its build.
     """
+
+    absent = set()
 
     def one(url, tries):
         for attempt in range(tries):
             try:
                 return get_json(url, {}, timeout)
-            except Exception:
+            except Exception as exc:
+                if _settled(exc):
+                    absent.add(url)
+                    return None
                 if attempt == tries - 1:
                     return None
                 time.sleep(2.0**attempt * (0.5 + random.random()))
@@ -175,12 +345,14 @@ def fetch_many(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         out = list(pool.map(lambda u: one(u, attempts), urls))
 
-    missing = [i for i, rec in enumerate(out) if rec is None]
+    missing = [
+        i for i, rec in enumerate(out) if rec is None and urls[i] not in absent
+    ]
     if missing and len(missing) < len(urls):
         log.info("retrying %d straggler(s) serially", len(missing))
         for i in missing:
             time.sleep(SERIAL_RETRY_PAUSE)
-            out[i] = one(urls[i], attempts)
+            out[i] = one(urls[i], 1)
     return out
 
 

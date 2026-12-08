@@ -1180,7 +1180,7 @@ STREAMS = {
     "bioimages": lambda models_run, organisms: iter_bioimages(),
     "gds": lambda models_run, organisms: iter_geo(organisms, entry="gds"),
     "atlas": lambda models_run, organisms: iter_expression_atlas(),
-    "petab": lambda models_run, organisms: iter(petab_problems()),
+    "petab": lambda models_run, organisms: iter(petab_problems(wait=True)),
     "models": lambda models_run, organisms: iter_biomodels_data(models_run),
 }
 

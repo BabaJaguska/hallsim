@@ -66,12 +66,29 @@ def sbml_species_curies(model) -> tuple[str, ...]:
 
 # ── PEtab: the benchmark collection of models with their data ───────
 
-PETAB_REPO = "Benchmarking-Initiative/Benchmark-Models-PEtab"
-PETAB_TREE = f"https://api.github.com/repos/{PETAB_REPO}/git/trees/master"
-PETAB_RAW = f"https://raw.githubusercontent.com/{PETAB_REPO}/master"
-PETAB_URL = (
-    f"https://github.com/{PETAB_REPO}/tree/master/Benchmark-Models/{{}}"
+PETAB_REPO = "PEtab-dev/petab-benchmark-problems"
+PETAB_BRANCH = "main"
+#: The collection keeps one directory per problem under here, and in it
+#: one directory per PEtab format version: ``<problem>/v1/problem.yaml``.
+PETAB_PROBLEMS = "problems"
+PETAB_VERSION = "v1"
+PETAB_YAML = "problem.yaml"
+PETAB_TREE = (
+    f"https://api.github.com/repos/{PETAB_REPO}/git/trees/{PETAB_BRANCH}"
 )
+PETAB_RAW = (
+    f"https://raw.githubusercontent.com/{PETAB_REPO}/{PETAB_BRANCH}/"
+    f"{PETAB_PROBLEMS}"
+)
+PETAB_URL = (
+    f"https://github.com/{PETAB_REPO}/tree/{PETAB_BRANCH}/"
+    f"{PETAB_PROBLEMS}/{{}}"
+)
+
+
+def petab_yaml_url(problem: str) -> str:
+    """Where a benchmark problem's PEtab YAML is served."""
+    return f"{PETAB_RAW}/{problem}/{PETAB_VERSION}/{PETAB_YAML}"
 
 
 def condition_names(conditions) -> dict[str, str]:
@@ -131,18 +148,17 @@ def _build_petab_index() -> list[dict]:
     by_problem: dict[str, list[str]] = {}
     for entry in tree:
         parts = entry["path"].split("/")
-        if parts[0] == "Benchmark-Models" and len(parts) == 3:
-            by_problem.setdefault(parts[1], []).append(parts[2])
+        if parts[:1] + parts[2:3] == [PETAB_PROBLEMS, PETAB_VERSION] and (
+            len(parts) == 4
+        ):
+            by_problem.setdefault(parts[1], []).append(parts[3])
     log.info("petab: %d problems (one-time, cached)", len(by_problem))
     out = []
     for name, files in sorted(by_problem.items()):
-        yaml = next((f for f in files if f.endswith(".yaml")), "")
-        if not yaml:
+        if PETAB_YAML not in files:
             continue
         try:
-            problem = load_problem(
-                f"{PETAB_RAW}/Benchmark-Models/{name}/{yaml}"
-            )
+            problem = load_problem(petab_yaml_url(name))
         except Exception as exc:  # noqa: BLE001 - one problem
             log.info("petab %s: not read (%s)", name, exc)
             continue
@@ -187,12 +203,16 @@ def _petab_candidate(rec: dict) -> DatasetCandidate:
     )
 
 
-def petab_problems(refresh: bool = False) -> list[DatasetCandidate]:
-    """Every problem in the PEtab benchmark collection as a candidate."""
-    return [
-        _petab_candidate(r)
-        for r in cached_index("petab", _build_petab_index, refresh=refresh)
-    ]
+def petab_problems(
+    refresh: bool = False, wait: bool = False
+) -> list[DatasetCandidate]:
+    """Every problem in the PEtab benchmark collection as a candidate.
+    ``wait`` for the current collection when enumerating; a search takes
+    the copy held."""
+    index = cached_index(
+        "petab", _build_petab_index, refresh=refresh, wait=wait
+    )
+    return [_petab_candidate(r) for r in index]
 
 
 def search_petab(

@@ -1,6 +1,6 @@
 """A census of a model repository: what survives each intake gate, and why.
 
-Stage 0 of the composition benchmark. ``supply find`` answers "is there a
+Stage 0 of the composition benchmark. ``supply find-models`` answers "is there a
 deposit for X"; this answers the prior question — of everything the
 repository holds, how much can hallsim use at all, and what stops the rest.
 It runs the same mechanical gate as ``simulate screen``
@@ -143,45 +143,50 @@ SALVAGE_MEANING = {
 BRANCH_PREFIX = {"curated": "BIOMD", "uncurated": "MODEL"}
 
 
-def biomodels_index(refresh: bool = False) -> list[dict]:
-    """Every deposit the search lists — id, format, name — cached."""
-    from hallsim.search.fetch import cached_index, get_json
+def _build_biomodels_index() -> list[dict]:
+    from hallsim.search.fetch import get_json
     from hallsim.search.models import BIOMODELS_SEARCH
 
-    def build():
-        rows, offset, matches = [], 0, None
-        while matches is None or offset < matches:
-            page = get_json(
-                BIOMODELS_SEARCH,
-                {
-                    "query": "*:*",
-                    "domain": "biomodels",
-                    "numResults": PAGE,
-                    "offset": offset,
-                    "format": "json",
-                },
-                30.0,
-            )
-            matches = int(page.get("matches", 0))
-            rows.extend(
-                {
-                    "id": m.get("id", ""),
-                    "format": m.get("format", ""),
-                    "name": m.get("name", ""),
-                }
-                for m in page.get("models", [])
-            )
-            offset += PAGE
-        ids = {r["id"] for r in rows}
-        if len(ids) != matches:
-            log.warning(
-                "biomodels index: %d distinct ids against %d matches",
-                len(ids),
-                matches,
-            )
-        return rows
+    rows, offset, matches = [], 0, None
+    while matches is None or offset < matches:
+        page = get_json(
+            BIOMODELS_SEARCH,
+            {
+                "query": "*:*",
+                "domain": "biomodels",
+                "numResults": PAGE,
+                "offset": offset,
+                "format": "json",
+            },
+            30.0,
+        )
+        matches = int(page.get("matches", 0))
+        rows.extend(
+            {
+                "id": m.get("id", ""),
+                "format": m.get("format", ""),
+                "name": m.get("name", ""),
+            }
+            for m in page.get("models", [])
+        )
+        offset += PAGE
+    ids = {r["id"] for r in rows}
+    if len(ids) != matches:
+        log.warning(
+            "biomodels index: %d distinct ids against %d matches",
+            len(ids),
+            matches,
+        )
+    return rows
 
-    return cached_index("biomodels_all", build, refresh=refresh)
+
+def biomodels_index(refresh: bool = False) -> list[dict]:
+    """Every deposit the search lists — id, format, name — cached."""
+    from hallsim.search.fetch import cached_index
+
+    return cached_index(
+        "biomodels_all", _build_biomodels_index, refresh=refresh, wait=True
+    )
 
 
 def list_accessions(branch: str = "all", refresh: bool = False) -> list[str]:

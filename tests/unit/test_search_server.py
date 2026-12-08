@@ -55,6 +55,11 @@ def test_the_tools_are_thin_calls_into_the_search(monkeypatch):
             ModelCandidate("biomodels", "BIOMD1", "p53", "SBML", "u", True)
         ],
     )
+    monkeypatch.setattr(
+        server,
+        "index_notice",
+        lambda name: "the jws index is from 2026-10-10" * (name == "jws"),
+    )
     mcp = server.build_server()
     names = (
         {t.name for t in asyncio.run(mcp.get_tools()).values()}
@@ -70,14 +75,17 @@ def test_the_tools_are_thin_calls_into_the_search(monkeypatch):
         "sources": None,
         "organism": "Homo sapiens",
     }
-    (row,) = data
+    (row,) = data["hits"]
+    assert data["notices"] == []
     assert row["accession"] == "GSE1" and row["curated"] == "GDS1"
     assert row["design"]["arms"] == ["ctrl", "drug"]
     assert row["design_summary"] == "2 arms (control: ctrl), 3 timepoints h"
     _call(mcp, "find_data", query="p53", sources=["all"])
     assert set(asked["sources"]) == set(server.SOURCES)
-    (model,) = _call(mcp, "find_models", query="p53")
+    found = _call(mcp, "find_models", query="p53")
+    (model,) = found["hits"]
     assert (model["source"], model["id"]) == ("biomodels", "BIOMD1")
+    assert found["notices"] == ["the jws index is from 2026-10-10"]
     listed = _call(mcp, "sources")
     assert (
         listed["data_default"][0] == "omicsdi"

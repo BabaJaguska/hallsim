@@ -62,7 +62,7 @@ dependencies    = [
 [project.optional-dependencies]
 search = ["pypdf>=5"]
 
-# `simulate mcp`: the search served as tools to Claude Code, Claude
+# `supply mcp`: the search served as tools to Claude Code, Claude
 # Desktop or any MCP client.
 mcp = ["fastmcp>=2"]
 
@@ -120,6 +120,8 @@ hallsim = [
   "reference/**/*.csv.gz",
   "reference/**/*.json.gz",
   "reference/**/*.md",
+  "search/snapshots/*.json.gz",
+  "search/snapshots/NOTICE.md",
   "view/*.css",
   "view/*.html",
   "view/*.js",

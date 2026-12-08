@@ -53,7 +53,7 @@ print(result.get("pool/x").shape)
 
 ## Workflow
 
-1. **Find** — `supply find <query>` searches the model repositories for a
+1. **Find** — `supply find-models <query>` searches the model repositories for a
    deposit that *emits* what you need; `supply find-data <query>` finds a
    time course to calibrate against.
 2. **Screen** — `simulate screen <id-or-path>` triages one model on its own.
