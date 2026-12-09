@@ -949,6 +949,121 @@ class TestAnalyzeComposability:
         )
         assert agreeing.suggested_rewire == {"b/pool/f6p": "a/pool/f6p"}
 
+    @staticmethod
+    def _pool(role) -> Process:
+        class Pool(Process):
+            def ports_schema(self):
+                return {
+                    "x": Port(
+                        role=role,
+                        default=1.0,
+                        ontology={"chebi": "CHEBI:15422"},
+                    )
+                }
+
+            def derivative(self, t, state):
+                writes = role in (PortRole.EVOLVED, PortRole.EXCLUSIVE)
+                return {"x": jnp.asarray(0.0)} if writes else {}
+
+            def assign(self, t, state):
+                return {"x": jnp.asarray(1.0)}
+
+        return Pool()
+
+    def _atp(self, role) -> Composite:
+        return Composite(
+            processes={"p": self._pool(role)},
+            topology={"p": {"x": "pool/atp"}},
+            semantic_validation=False,
+        )
+
+    def test_a_path_set_by_a_rule_is_not_merged_onto_an_integrated_one(self):
+        """One model computes the species by a rule, the other integrates
+        it: the same entity, listed with the reason, and not a rewire."""
+        report = analyze_composability(
+            a=self._atp(PortRole.EVOLVED), b=self._atp(PortRole.ASSIGNED)
+        )
+        (match,) = report.matches
+        assert match.conflict == ("role", "evolved", "assigned")
+        assert report.suggested_rewire == {}
+        assert "not merged: evolved in a, assigned in b" in str(report)
+        reader = analyze_composability(
+            a=self._atp(PortRole.ASSIGNED), b=self._atp(PortRole.INPUT)
+        )
+        assert reader.suggested_rewire == {"b/pool/atp": "a/pool/atp"}
+
+    @pytest.mark.parametrize("role_a", list(PortRole))
+    @pytest.mark.parametrize("role_b", list(PortRole))
+    def test_the_ownership_rule_is_the_topology_check(self, role_a, role_b):
+        """What the analyzer declines to merge is what construction
+        refuses, for every pair of roles."""
+        from hallsim.store import ownership_conflict, validate_topology
+
+        procs = {"a": self._pool(role_a), "b": self._pool(role_b)}
+        errors = validate_topology(
+            procs, {"a": {"x": "pool/atp"}, "b": {"x": "pool/atp"}}
+        )
+        refused = any("conflict" in e for e in errors)
+        assert (ownership_conflict({role_a}, {role_b}) is not None) == refused
+
+    def test_three_composites_give_a_rewire_that_builds(self):
+        """The third joins the first two only where it can share with
+        both, and every redirect points at the canonical path itself."""
+        parts = {
+            "a": self._atp(PortRole.INPUT),
+            "b": self._atp(PortRole.ASSIGNED),
+            "c": self._atp(PortRole.EVOLVED),
+            "d": self._atp(PortRole.INPUT),
+        }
+        report = analyze_composability(**parts)
+        assert report.suggested_rewire == {
+            "b/pool/atp": "a/pool/atp",
+            "d/pool/atp": "a/pool/atp",
+        }
+        refused = {
+            (m.composite_a, m.composite_b)
+            for m in report.matches
+            if m.conflict
+        }
+        assert refused == {("a", "c"), ("b", "c")}
+        Composite(processes=parts, rewire=report.suggested_rewire)
+
+    def test_the_merged_models_are_checked_without_raising(self):
+        """The same entity in units that do not convert: the merge is
+        suggested on the annotation, and the unit conflict comes back as
+        an error of the report."""
+        from hallsim.validation import check_composition
+
+        class ROSByMass(Process):
+            def ports_schema(self):
+                return {
+                    "ros": Port(
+                        role=PortRole.EVOLVED,
+                        default=0.0,
+                        units="kg",
+                        ontology={"chebi": "CHEBI:26523"},
+                    )
+                }
+
+            def derivative(self, t, state):
+                return {"ros": jnp.asarray(1.0)}
+
+        by_mass = Composite(
+            processes={"prod": ROSByMass()},
+            topology={"prod": {"ros": "pool/ros"}},
+            semantic_validation=False,
+        )
+        overlap, validation = check_composition(
+            a=self._ros_with_ontology(), b=by_mass
+        )
+        assert overlap.suggested_rewire == {"b/pool/ros": "a/pool/ros"}
+        (error,) = validation.errors
+        assert error.category == "units" and "a/pool/ros" in error.message
+        _, agreeing = check_composition(
+            a=self._ros_with_ontology(), b=self._ros_with_ontology()
+        )
+        assert agreeing.is_valid
+
     def test_generic_species_ids_do_not_match_across_models(self):
         """Exported models all call their species ``species_N``."""
 

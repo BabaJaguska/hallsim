@@ -244,3 +244,17 @@ def test_a_malformed_seed_is_a_usage_error(seed):
     result = CliRunner().invoke(supply, ["find-papers", "--seed", seed])
     assert result.exit_code == 2
     assert "not a PMID" in result.output
+
+
+def test_composability_reports_on_two_local_models(tmp_path):
+    ode = "par k=1\nA'=k*(1-A)\nB'=A-B\ndone\n"
+    for name in ("first", "second"):
+        (tmp_path / f"{name}.ode").write_text(ode)
+    paths = [str(tmp_path / f"{name}.ode") for name in ("first", "second")]
+    runner = CliRunner()
+    result = runner.invoke(simulate, ["composability", *paths])
+    assert result.exit_code == 0, result.output
+    assert "first 0 of 2, second 0 of 2" in result.output
+    assert "Validation: 0 error(s)" in result.output
+    alone = runner.invoke(simulate, ["composability", paths[0]])
+    assert alone.exit_code != 0 and "two or more" in alone.output

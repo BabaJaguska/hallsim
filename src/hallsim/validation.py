@@ -35,7 +35,12 @@ import networkx as nx
 import pint
 
 from hallsim.process import IDENTITY, Port, PortRole, Process
-from hallsim.store import as_paths, read_write_paths, validate_topology
+from hallsim.store import (
+    as_paths,
+    ownership_conflict,
+    read_write_paths,
+    validate_topology,
+)
 
 log = logging.getLogger(__name__)
 
@@ -988,6 +993,10 @@ class CompositeValidator:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+#: First item of an :attr:`OverlapMatch.conflict` between port roles.
+ROLE_CONFLICT = "role"
+
+
 @dataclass(frozen=True)
 class OverlapMatch:
     """Two store paths, one in each composite, whose ports carry the same
@@ -996,10 +1005,12 @@ class OverlapMatch:
     ``path_a`` and ``path_b`` are the *flat* store paths each variable
     would occupy after merging — i.e., already prefixed with each
     composite's kwarg name. ``namespace`` and ``identifier`` are the
-    annotation the two ports share. ``conflict`` is ``(namespace, id_a,
-    id_b)`` where the two also carry different entries of one namespace:
-    merging them is refused at construction, so the pair is listed and
-    never in the suggested rewire.
+    annotation the two ports share. ``conflict`` says why merging them is
+    refused at construction, so the pair is listed and never in the
+    suggested rewire: ``(namespace, id_a, id_b)`` where the two carry
+    different entries of one namespace, or ``("role", role_a, role_b)``
+    where one side owns its path outright (a species set by a rule) and
+    the other writes it too.
     """
 
     composite_a: str
@@ -1038,9 +1049,11 @@ class ComposabilityReport:
     Only a one-to-one match is in it: where one identifier sits on several
     paths of a composite (a molecule in two compartments), which of them
     to merge is the caller's decision, and the matches are listed without
-    a rewire. A match whose ports disagree in another namespace is listed
-    with its ``conflict`` and left out too, so every suggested rewire
-    passes the semantic check. Override freely — the report is advisory.
+    a rewire. A match whose ports disagree in another namespace, or one
+    that would put a second writer on a path with a sole owner, is listed
+    with its ``conflict`` and left out too, so the suggested rewire passes
+    the semantic check and the topology's ownership rule, for any number
+    of composites. Override freely — the report is advisory.
 
     ``related`` lists the identifiers two composites share under a weaker
     relation on either side (a version of the entry, a complex holding it,
@@ -1067,7 +1080,14 @@ class ComposabilityReport:
                     f"  {m.namespace + ':' + m.identifier:<28}  "
                     f"{m.path_a!r:<32} →  {m.path_b!r}"
                 )
-                if m.conflict:
+                if m.conflict and m.conflict[0] == ROLE_CONFLICT:
+                    _, role_a, role_b = m.conflict
+                    lines.append(
+                        f"  {'':<28}  not merged: {role_a} in "
+                        f"{m.composite_a}, {role_b} in {m.composite_b}; a "
+                        "path with a sole owner takes no other writer"
+                    )
+                elif m.conflict:
                     ns, id_a, id_b = m.conflict
                     lines.append(
                         f"  {'':<28}  not merged: they differ on {ns} "
@@ -1113,12 +1133,13 @@ def _qualified(paths: tuple[tuple[str, str], ...]) -> str:
 def _paths_by_identifier(name: str, composite) -> tuple[
     dict[tuple[str, str], list[tuple[str, str]]],
     dict[str, dict[str, str]],
+    dict[str, frozenset],
     tuple[int, int],
 ]:
     """``{(namespace, identifier): [(flat path, qualifier)]}`` over every
     annotation on a composite's store paths, ``{flat path: identity}`` as
-    the semantic check reads it, and ``(paths annotated as being an entry,
-    paths)``.
+    the semantic check reads it, ``{flat path: roles of its ports}``, and
+    ``(paths annotated as being an entry, paths)``.
 
     Paths are prefixed as ``<name>/`` to match what merging through
     ``Composite(...)`` would produce. The annotation is the first port's
@@ -1129,11 +1150,13 @@ def _paths_by_identifier(name: str, composite) -> tuple[
     spm = _store_port_map(composite.processes, composite.topology)
     index: dict[tuple[str, str], list[tuple[str, str]]] = {}
     identity: dict[str, dict[str, str]] = {}
+    roles: dict[str, frozenset] = {}
     n_identified = 0
     for path, port_entries in spm.items():
         flat = path if path.startswith(prefix) else prefix + path
         port = port_entries[0].port
         identity[flat] = port.ontology
+        roles[flat] = frozenset(e.port.role for e in port_entries)
         is_entry = False
         for qualifier, namespace, identifier in port.annotations:
             if not identifier:
@@ -1143,7 +1166,7 @@ def _paths_by_identifier(name: str, composite) -> tuple[
             )
             is_entry = is_entry or qualifier == IDENTITY
         n_identified += is_entry
-    return index, identity, (n_identified, len(spm))
+    return index, identity, roles, (n_identified, len(spm))
 
 
 def _identity_conflict(a: dict, b: dict) -> tuple[str, str, str] | None:
@@ -1178,17 +1201,26 @@ def analyze_composability(**composites) -> ComposabilityReport:
     a coupling edge, which is a claim about mechanism and is not looked
     for here.
 
-    The first composite (by kwarg order) wins as canonical in
-    ``suggested_rewire``; later composites' paths are remapped onto it.
+    Any number of composites is compared, every pair of them. The first
+    composite (by kwarg order) wins as canonical in ``suggested_rewire``;
+    later composites' paths are remapped onto it, and a path joins only if
+    it can share with every path already merged there.
     """
     names = list(composites)
     index = {}
     identity = {}
+    roles = {}
     identified = {}
     for name in names:
-        index[name], identity[name], identified[name] = _paths_by_identifier(
-            name, composites[name]
-        )
+        (
+            index[name],
+            identity[name],
+            roles[name],
+            identified[name],
+        ) = _paths_by_identifier(name, composites[name])
+    # What stands at each canonical path once the merges so far are made.
+    merged_identity: dict[str, dict[str, str]] = {}
+    merged_roles: dict[str, frozenset] = {}
 
     matches: list[OverlapMatch] = []
     related: list[RelatedIdentifier] = []
@@ -1219,9 +1251,13 @@ def analyze_composability(**composites) -> ComposabilityReport:
             n_a = Counter(path_a for path_a, _ in shared)
             n_b = Counter(path_b for _, path_b in shared)
             for (path_a, path_b), (namespace, identifier) in shared.items():
-                conflict = _identity_conflict(
-                    identity[name_a][path_a], identity[name_b][path_b]
-                )
+                root = suggested_rewire.get(path_a, path_a)
+                stands = merged_identity.get(root, identity[name_a][path_a])
+                writes = merged_roles.get(root, roles[name_a][path_a])
+                conflict = _identity_conflict(stands, identity[name_b][path_b])
+                clash = ownership_conflict(writes, roles[name_b][path_b])
+                if conflict is None and clash is not None:
+                    conflict = (ROLE_CONFLICT, clash[0].value, clash[1].value)
                 matches.append(
                     OverlapMatch(
                         composite_a=name_a,
@@ -1233,12 +1269,45 @@ def analyze_composability(**composites) -> ComposabilityReport:
                         conflict=conflict,
                     )
                 )
-                if conflict is None and n_a[path_a] == 1 and n_b[path_b] == 1:
-                    suggested_rewire.setdefault(path_b, path_a)
+                if (
+                    conflict is None
+                    and n_a[path_a] == 1
+                    and n_b[path_b] == 1
+                    and path_b not in suggested_rewire
+                ):
+                    suggested_rewire[path_b] = root
+                    merged_identity[root] = {
+                        **stands,
+                        **identity[name_b][path_b],
+                    }
+                    merged_roles[root] = writes | roles[name_b][path_b]
 
     return ComposabilityReport(
         matches=tuple(matches),
         suggested_rewire=suggested_rewire,
         related=tuple(related),
         identified=identified,
+    )
+
+
+def check_composition(
+    **composites,
+) -> tuple[ComposabilityReport, ValidationReport]:
+    """What composites about to be joined hold in common, and what the
+    validation layer finds on them merged as suggested: unit, time-unit and
+    ontology conflicts as errors, feedback loops, duplicated mechanisms and
+    unfed inputs as warnings. Nothing is raised, so a pair that cannot be
+    composed as it stands comes back with the reason.
+    """
+    from hallsim.composite import Composite
+
+    overlap = analyze_composability(**composites)
+    merged = Composite(
+        processes=composites,
+        rewire=overlap.suggested_rewire,
+        validate=False,
+        semantic_validation=False,
+    )
+    return overlap, CompositeValidator().validate(
+        merged.processes, merged.topology
     )

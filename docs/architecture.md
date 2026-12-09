@@ -172,6 +172,13 @@ merged = Composite(processes={"dp14": a, "gz06": b},
                    rewire=report.suggested_rewire)
 ```
 
+`simulate composability MODEL MODEL ...` runs the same analysis from the
+command line on any number of models — BioModels ids, files, or `source:id`
+for a hit from another repository — and then reports what validation finds
+on them merged as suggested (`validation.check_composition`), without
+raising: units, time units and ontology that disagree, feedback loops,
+duplicated mechanisms, inputs nothing writes.
+
 ### Merge or couple? — when two models share a node
 
 Two models both have an "NF-κB" — same entity (merge) or distinct (couple)?
@@ -180,7 +187,9 @@ It's an identity question, not a biology one: run
 annotated as *being* (`is`) ⇒ same entity ⇒ **merge** (point both at one
 store path; `EVOLVED` sums both models' fluxes into it, and the first
 model's initial value stands; `report.suggested_rewire` →
-`Composite(rewire=..)`). An ID shared under another qualifier — a version of
+`Composite(rewire=..)`). A species one model sets by a rule and the other
+integrates is the same entity and cannot share a path; it is listed with
+that reason and left out of the rewire. An ID shared under another qualifier — a version of
 the entry, a complex holding it — is listed in `report.related` and is a
 lead, not a merge. No match ⇒ take
 the conservative choice — **don't merge; add one documented coupling edge** —
@@ -324,7 +333,7 @@ directly. The repository clients are the maintained ones where they exist:
 Biopython's E-utilities for GEO, `ppx` for PRIDE files, `petab` for PEtab
 problems, COPASI's bindings for COPASI files. `supply mcp` serves the
 search as tools — find_models, find_data, dataset_design, paper_datasets,
-sources, and the framework's species_roles and screen_model — over stdio or HTTP, so Claude
+sources, and the framework's species_roles, screen_model and analyze_composability — over stdio or HTTP, so Claude
 Code, Claude Desktop or any MCP client can call it (`mcp` extra).
 
 **The supply, measured.** `supply census run` puts every SBML deposit in
@@ -634,12 +643,12 @@ src/hallsim/
   structure.py         — stoichiometry, moieties, Jacobian sparsity, symbolic field
   steady_state.py      — Newton to a fixed point of a composite
   bifurcation.py       — equilibrium, spectrum, codim-1 continuation
-  validation.py        — unit / semantic / graph / coupling checks, analyze_composability
+  validation.py        — unit / semantic / graph / coupling checks, analyze_composability, check_composition (the analysis plus validation of the suggested merge; `simulate composability`)
   diagnostics.py       — screen, coupling-source verdicts
-  intake.py            — screen_sbml, screen_model (a hit from any repository the search lists; XPPAUT through xpp_import), published_fit_chi2
+  intake.py            — screen_sbml, screen_model (a hit from any repository the search lists; XPPAUT through xpp_import), import_model / import_models (the same hits as processes), published_fit_chi2
   census.py            — the corpus census: every deposit through the gate, and the report
   census_snapshots.py  — the dated census tables shipped under reference/census, queried offline
-  agent_tools.py       — framework_tools: species_roles, screen_model (what `simulate screen` runs) and the census tables as MCP tools, added to the search server by `supply mcp`
+  agent_tools.py       — framework_tools: species_roles, screen_model (what `simulate screen` runs), analyze_composability (what `simulate composability` runs) and the census tables as MCP tools, added to the search server by `supply mcp`
   search/              — the repository layer; imports nothing from the rest of the package, and tests/unit/test_search_boundary.py keeps it so
     fetch.py           — one JSON getter, retry with backoff, concurrent fetch, the disk cache under ~/.cache/hallsim
     models.py          — search_for_model across BioModels, JWS, ModelDB, BioSimulations, Physiome, Europe PMC; a candidate's files, downloaded and cached
@@ -648,7 +657,7 @@ src/hallsim/
     web.py             — supply discover: papers, their PDFs, the repositories they cite
     datasets.py        — search_for_dataset (GEO and its DataSets, Expression Atlas, Zenodo, PRIDE, MetaboLights, Metabolomics Workbench, ArrayExpress, BioImage Archive, OSDR, ENCODE), parse_design and the designs a source states, a paper's own data and supplement tables, resolve_perturbation
     attached.py        — the data a model ships beside itself: PEtab problems (petab), COPASI fitting experiments (basico), a BioModels deposit's own tables
-    server.py          — the search as MCP tools: find_models, find_data, dataset_design, paper_datasets, sources; `hallsim.agent_tools.framework_tools` adds species_roles, screen_model, census_models, census_datasets (`supply mcp`)
+    server.py          — the search as MCP tools: find_models, find_data, dataset_design, paper_datasets, sources; `hallsim.agent_tools.framework_tools` adds species_roles, screen_model, analyze_composability, census_models, census_datasets (`supply mcp`)
   candidates.py        — where a hit meets the framework: what a model produces, what a dataset measures of a composite, how a platform loads
   dataset_census.py    — the data census: every deposit through contrast → measured → matched → loadable
   measurements.py      — MeasuredDataset: the one contrast interface every reader returns

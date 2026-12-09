@@ -96,3 +96,48 @@ def test_a_fetch_that_fails_is_unscreenable(monkeypatch):
     v = intake.screen_model("e/1", "physiome")
     assert v.status == "unscreenable"
     assert v.blockers == ("fetch failed: OSError: connection refused",)
+
+
+def test_a_deposit_is_written_as_a_path_an_id_or_a_repository_hit(tmp_path):
+    ode = tmp_path / "toy.ode"
+    ode.write_text(ODE)
+    assert intake.parse_deposit("42") == (42, "biomodels")
+    assert intake.parse_deposit("BIOMD0000000042") == (
+        "BIOMD0000000042",
+        "biomodels",
+    )
+    assert intake.parse_deposit("jws:teusink") == ("teusink", "jws")
+    assert intake.parse_deposit(str(ode)) == (str(ode), "biomodels")
+
+
+def test_models_are_imported_under_names_that_stay_apart(tmp_path):
+    """The name is the namespace the model takes when composed, so two
+    files with one stem cannot share it."""
+    from hallsim.validation import check_composition
+
+    paths = []
+    for folder in ("first", "second", "third"):
+        (tmp_path / folder).mkdir()
+        paths.append(tmp_path / folder / "toy.ode")
+        paths[-1].write_text(ODE)
+    composites = intake.import_models([str(p) for p in paths])
+    assert list(composites) == ["toy", "toy_2", "toy_3"]
+    overlap, validation = check_composition(**composites)
+    assert overlap.matches == () and overlap.suggested_rewire == {}
+    assert overlap.identified == {name: (0, 2) for name in composites}
+    assert not validation.errors
+
+
+def test_a_repository_hit_is_imported_through_its_fetcher(
+    tmp_path, monkeypatch
+):
+    ode = tmp_path / "toy.ode"
+    ode.write_text(ODE)
+    asked = []
+    monkeypatch.setattr(
+        search_models,
+        "model_files",
+        lambda mid, src, timeout: asked.append((mid, src)) or [ode],
+    )
+    (name,) = intake.import_models(["modeldb:266"])
+    assert asked == [("266", "modeldb")] and name == "modeldb_266"

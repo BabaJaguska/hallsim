@@ -196,6 +196,29 @@ def _same_default(a: Any, b: Any) -> bool:
     return bool(np.all(np.asarray(a) == np.asarray(b)))
 
 
+#: Roles that own a store path outright: an EXCLUSIVE derivative or an
+#: ASSIGNED algebraic value.
+SOLE_OWNER_ROLES = (PortRole.EXCLUSIVE, PortRole.ASSIGNED)
+
+
+def ownership_conflict(roles_a, roles_b) -> tuple[PortRole, PortRole] | None:
+    """The roles ``(on a, on b)`` that stop the ports of two processes from
+    sharing one store path, or ``None``. A sole owner takes no second owner
+    and no additive writer beside it, which is what
+    :func:`validate_topology` refuses.
+    """
+    blocked = (*SOLE_OWNER_ROLES, PortRole.EVOLVED)
+    for own, other, flip in (
+        (roles_a, roles_b, False),
+        (roles_b, roles_a, True),
+    ):
+        sole = next((r for r in SOLE_OWNER_ROLES if r in own), None)
+        clash = next((r for r in blocked if r in other), None)
+        if sole is not None and clash is not None:
+            return (clash, sole) if flip else (sole, clash)
+    return None
+
+
 def validate_topology(
     processes: dict[str, Process],
     topology: dict[str, dict[str, str]],
@@ -231,7 +254,7 @@ def validate_topology(
     for proc_name, proc in processes.items():
         topo = topology.get(proc_name, {})
         for port_name, port in proc.ports_schema().items():
-            if port.role in (PortRole.EXCLUSIVE, PortRole.ASSIGNED):
+            if port.role in SOLE_OWNER_ROLES:
                 if port_name not in topo:
                     continue
                 for store_path in as_paths(topo[port_name]):

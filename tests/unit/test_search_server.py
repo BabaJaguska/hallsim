@@ -187,6 +187,38 @@ def test_the_framework_tools_open_a_deposit(monkeypatch):
     # NaN is not JSON; the unset numbers arrive as null.
     assert v["rest_residual"] is None and v["screen"] is None
 
+    import jax.numpy as jnp
+
+    from hallsim.composite import Composite
+    from hallsim.process import Port, Process
+
+    class Pool(Process):
+        def ports_schema(self):
+            return {"x": Port(default=1.0, ontology={"chebi": "CHEBI:15422"})}
+
+        def derivative(self, t, state):
+            return {"x": jnp.asarray(0.0)}
+
+    def imported(tokens, **kw):
+        return {
+            f"biomodel_{t}": Composite(
+                processes={"m": Pool()},
+                topology={"m": {"x": "m/ATP"}},
+                semantic_validation=False,
+            )
+            for t in tokens
+        }
+
+    monkeypatch.setattr(intake, "import_models", imported)
+    shared = _call(mcp, "analyze_composability", models=["1", "2", "3"])
+    assert shared["models"] == {f"biomodel_{t}": t for t in "123"}
+    assert shared["suggested_rewire"] == {
+        "biomodel_2/m/ATP": "biomodel_1/m/ATP",
+        "biomodel_3/m/ATP": "biomodel_1/m/ATP",
+    }
+    assert len(shared["matches"]) == 3 and shared["errors"] == []
+    assert shared["identified"]["biomodel_1"] == [1, 1]
+
     found = _call(mcp, "census_models", pattern="p53")
     assert found["snapshot"] == "2026-09-28" and found["n_matching"] == 2
     gated = _call(mcp, "census_models", pattern="p53", stage="clock")

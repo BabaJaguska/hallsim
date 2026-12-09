@@ -1013,8 +1013,9 @@ def mcp_server(http, port):
     """Serve the search and the intake gate as MCP tools: find_models,
     find_data, dataset_design, paper_datasets, sources; species_roles (what
     role a species plays in a deposit), screen_model (import and screen a
-    hit from any repository), census_models and census_datasets (the
-    shipped census tables, offline). Register it in Claude Code with
+    hit from any repository), analyze_composability (what two or more hits
+    share, and whether they compose as they are), census_models and
+    census_datasets (the shipped census tables, offline). Register it in Claude Code with
     `claude mcp add hallsim -- supply mcp`."""
     from hallsim.agent_tools import framework_tools
     from hallsim.search.server import build_server
@@ -1424,6 +1425,37 @@ def screen(model, t_end, source):
     click.echo(str(verdict))
     if verdict.screen is not None:
         click.echo(str(verdict.screen))
+
+
+@simulate.command("composability")
+@click.argument("models", nargs=-1, required=True)
+def composability(models):
+    """What two or more models share, and whether they compose as they are.
+
+    MODELS are BioModels ids, paths to SBML, COPASI, CellML or XPPAUT
+    files, or source:id for a hit from another repository as `supply
+    find-models` lists it (jws:teusink). Every pair is compared. Species
+    both models annotate as the same entity are listed with the rewire that
+    merges them, first model canonical; a match that cannot share one path
+    says why. The models are then merged as suggested and checked: units,
+    time units and ontology that disagree are errors, feedback loops,
+    duplicated mechanisms and inputs nothing writes are warnings. Models
+    with nothing in common are joined by a coupling edge, which this does
+    not look for.
+    """
+    from hallsim.intake import import_models
+    from hallsim.validation import check_composition
+
+    if len(models) < 2:
+        raise click.UsageError("give two or more MODELS")
+    try:
+        composites = import_models(models)
+    except LookupError as exc:
+        raise click.ClickException(str(exc))
+    overlap, validation = check_composition(**composites)
+    click.echo(str(overlap))
+    click.echo("")
+    click.echo(str(validation))
 
 
 @simulate.command("handles")

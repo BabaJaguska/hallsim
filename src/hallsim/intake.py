@@ -902,6 +902,104 @@ _SBML_ROUTE = (".xml", ".sbml", ".cps", ".cellml")
 _XPP_ROUTE = (".ode",)
 
 
+def _importable_file(model_id, source: str, timeout: float) -> tuple:
+    """``(route, path)`` of the file an importer reads for a deposit, a
+    local path included. Raises ``LookupError`` where the repository has no
+    fetcher or the deposit holds no such file."""
+    import os
+
+    from hallsim.search.models import model_files
+
+    if isinstance(model_id, (str, os.PathLike)) and os.path.isfile(model_id):
+        paths = [os.fspath(model_id)]
+    else:
+        paths = [os.fspath(p) for p in model_files(model_id, source, timeout)]
+    for route in (_SBML_ROUTE, _XPP_ROUTE):
+        path = next((p for p in paths if p.lower().endswith(route)), None)
+        if path is not None:
+            return route, path
+    held = ", ".join(os.path.basename(p) for p in paths) or "nothing"
+    raise LookupError(f"no SBML, COPASI, CellML or XPPAUT file; holds {held}")
+
+
+def import_model(
+    model_id,
+    source: str = "biomodels",
+    name: str | None = None,
+    *,
+    timeout: float = 120.0,
+):
+    """A deposit from any repository the model search lists, or a local
+    file in any format an importer reads, as a process. ``model_id`` and
+    ``source`` are a search hit's own; a re-hosted BioModels deposit is
+    imported as the original. Raises ``LookupError`` where the repository
+    has no fetcher or the deposit holds no readable model file.
+    """
+    import os
+
+    from hallsim.sbml_import import process_from_sbml
+    from hallsim.search.models import canonical_deposit
+
+    model_id, source = canonical_deposit(model_id, source)
+    local = isinstance(model_id, (str, os.PathLike)) and os.path.isfile(
+        model_id
+    )
+    if source == "biomodels" and not local:
+        return process_from_sbml(model_id, name=name or "m")
+    route, path = _importable_file(model_id, source, timeout)
+    if route is _SBML_ROUTE:
+        return process_from_sbml(path, name=name or "m")
+    from hallsim.xpp_import import process_from_xpp
+
+    return process_from_xpp(path, name=name or "m")
+
+
+def parse_deposit(token) -> tuple:
+    """``(model_id, source)`` from a deposit as a command line or an agent
+    writes it: a file path, a BioModels id, or ``source:id`` for a hit from
+    another repository (``jws:teusink``, ``physiome:...``)."""
+    import os
+
+    token = str(token)
+    if os.path.isfile(token):
+        return token, "biomodels"
+    source, sep, model_id = token.partition(":")
+    if sep and source.isidentifier():
+        return model_id, source
+    return (int(token) if token.isdigit() else token), "biomodels"
+
+
+def import_models(tokens, *, timeout: float = 120.0) -> dict:
+    """Each deposit in ``tokens`` (as :func:`parse_deposit` reads them) as a
+    single-process composite, keyed by a name that serves as its namespace
+    when they are composed: the file stem, the BioModels id, or the
+    repository and id of a hit from elsewhere."""
+    import os
+    import re
+
+    from hallsim.composite import single_process_composite
+
+    composites = {}
+    for token in tokens:
+        model_id, source = parse_deposit(token)
+        stem = str(model_id)
+        if os.path.isfile(stem):
+            stem = os.path.splitext(os.path.basename(stem))[0]
+        elif source != "biomodels":
+            stem = f"{source}_{stem}"
+        elif stem.isdigit():
+            stem = f"biomodel_{stem}"
+        base = name = re.sub(r"[^0-9A-Za-z_.-]", "_", stem)
+        n = 1
+        while name in composites:
+            n += 1
+            name = f"{base}_{n}"
+        composites[name] = single_process_composite(
+            import_model(model_id, source, name="m", timeout=timeout)
+        )
+    return composites
+
+
 def _unscreenable(label: str, why: str) -> ScreenVerdict:
     return ScreenVerdict(name=label, status="unscreenable", blockers=(why,))
 
@@ -930,7 +1028,7 @@ def screen_model(
     import os
     from dataclasses import replace
 
-    from hallsim.search.models import canonical_deposit, model_files
+    from hallsim.search.models import canonical_deposit
 
     model_id, source = canonical_deposit(model_id, source)
     local = isinstance(model_id, (str, os.PathLike)) and os.path.isfile(
@@ -940,35 +1038,18 @@ def screen_model(
         return screen_sbml(
             model_id, t_end=t_end, name=name or "m", **screening
         )
-    if local:
-        label, paths = str(model_id), [os.fspath(model_id)]
-    else:
-        label = f"{source}:{model_id}"
-        try:
-            paths = [
-                os.fspath(p) for p in model_files(model_id, source, timeout)
-            ]
-        except LookupError as exc:
-            return _unscreenable(label, str(exc))
-        except Exception as exc:  # noqa: BLE001 - a dead repository
-            return _unscreenable(
-                label, f"fetch failed: {type(exc).__name__}: {exc}"
-            )
-    by_route = {
-        route: next((p for p in paths if p.lower().endswith(route)), None)
-        for route in (_SBML_ROUTE, _XPP_ROUTE)
-    }
-    if by_route[_SBML_ROUTE] is not None:
-        verdict = screen_sbml(
-            by_route[_SBML_ROUTE], t_end=t_end, name=name or "m", **screening
-        )
-        return replace(verdict, name=label)
-    path = by_route[_XPP_ROUTE]
-    if path is None:
-        held = ", ".join(os.path.basename(p) for p in paths) or "nothing"
+    label = str(model_id) if local else f"{source}:{model_id}"
+    try:
+        route, path = _importable_file(model_id, source, timeout)
+    except LookupError as exc:
+        return _unscreenable(label, str(exc))
+    except Exception as exc:  # noqa: BLE001 - a dead repository
         return _unscreenable(
-            label, f"no SBML, COPASI, CellML or XPPAUT file; holds {held}"
+            label, f"fetch failed: {type(exc).__name__}: {exc}"
         )
+    if route is _SBML_ROUTE:
+        verdict = screen_sbml(path, t_end=t_end, name=name or "m", **screening)
+        return replace(verdict, name=label)
     from hallsim.xpp_import import process_from_xpp
 
     try:
