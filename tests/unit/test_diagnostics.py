@@ -11,12 +11,12 @@ from hallsim.diagnostics import (
     DEAD_SINK,
     SUITABLE,
     UNBOUNDED_ACCUMULATOR,
-    ScreenReport,
+    NumericalReport,
     coupling_source_verdict,
     recommend_coupling_source,
     rest_timescale,
-    screen,
-    screen_sensitivity,
+    numerical_check,
+    handle_sensitivity,
 )
 from demos.models.multi_hallmark import MULTI_HALLMARK_REPORTERS
 from hallsim.models.hill_edge import HillEdge
@@ -59,7 +59,7 @@ WNT_SBML_PATH = sbml_source(
 def test_screenreport_ok_logic(kwargs, expected):
     kwargs.setdefault("tol_delta", 1e-4)
     tol_delta = kwargs.pop("tol_delta")
-    report = ScreenReport(
+    report = NumericalReport(
         "m",
         kwargs.pop("exploding", False),
         kwargs.pop("vanishing", False),
@@ -78,7 +78,7 @@ def test_check_tunability_opt_out_skips_gradient():
         name="gz06",
         parameters={GZ06_PSI_NAME: GZ06_PSI_PUBLISHED},
     )
-    (report,) = screen(
+    (report,) = numerical_check(
         single_process_composite(gz), t_end=100.0, check_tunability=False
     )
     assert report.tunes is None
@@ -97,7 +97,7 @@ def test_bad_scheduler_kwarg_raises_instead_of_flagging_the_model():
         parameters={GZ06_PSI_NAME: GZ06_PSI_PUBLISHED},
     )
     with pytest.raises(TypeError, match="scheduler_kwargs"):
-        screen(
+        numerical_check(
             single_process_composite(gz),
             t_end=10.0,
             scheduler_kwargs={"auto_stiffness": False},
@@ -199,7 +199,7 @@ class _Kicked(Process):
 
 
 def test_rest_state_is_not_flagged():
-    (r,) = screen(
+    (r,) = numerical_check(
         single_process_composite(_AtRest()), t_end=5.0, check_tunability=False
     )
     assert not r.not_at_rest
@@ -207,7 +207,7 @@ def test_rest_state_is_not_flagged():
 
 
 def test_far_from_rest_is_flagged_but_still_ok():
-    (r,) = screen(
+    (r,) = numerical_check(
         single_process_composite(_FarFromRest()),
         t_end=5.0,
         check_tunability=False,
@@ -222,7 +222,7 @@ def test_far_from_rest_is_flagged_but_still_ok():
 
 
 def test_live_stimulus_is_named_rather_than_called_disequilibrium():
-    (r,) = screen(
+    (r,) = numerical_check(
         single_process_composite(_Kicked()),
         t_end=5.0,
         check_tunability=False,
@@ -255,7 +255,7 @@ def test_driven_edge_is_undriven_not_vanishing():
     screen having no driver, not the component having no dynamics — it must
     not fail the constituents-first assertion agents are told to write."""
     edge = HillEdge(hi=1.0, K=(1.0,), n=(2.0,))
-    (report,) = screen(single_process_composite(edge), t_end=100.0)
+    (report,) = numerical_check(single_process_composite(edge), t_end=100.0)
     assert report.undriven and not report.vanishing, report
     assert report.ok
     assert report.max_abs > 0.0  # flags measured on the driven run
@@ -264,7 +264,7 @@ def test_driven_edge_is_undriven_not_vanishing():
 
 def test_probe_does_not_rescue_a_genuinely_vanishing_process():
     """The probe reclassifies only when the drive actually wakes the model."""
-    (report,) = screen(
+    (report,) = numerical_check(
         single_process_composite(_DeadDecay()),
         t_end=10.0,
         check_tunability=False,
@@ -277,7 +277,7 @@ def test_solo_screen_does_not_warn_about_its_own_unfed_inputs(caplog):
     """A lone process has unfed INPUTs by construction; warning about them on
     every screen is noise that trains agents to ignore validation."""
     with caplog.at_level(logging.WARNING):
-        screen(
+        numerical_check(
             single_process_composite(HillEdge(hi=1.0, K=(1.0,), n=(2.0,))),
             t_end=100.0,
             check_tunability=False,
@@ -293,7 +293,9 @@ def test_gz06_flagged_tolerance_sensitive():
         name="gz06",
         parameters={GZ06_PSI_NAME: GZ06_PSI_PUBLISHED},
     )
-    (report,) = screen(single_process_composite(gz), t_end=100.0)  # hours
+    (report,) = numerical_check(
+        single_process_composite(gz), t_end=100.0
+    )  # hours
     assert report.tolerance_sensitive, report
     assert report.tol_rel_diff > 1.0  # loose vs tight wildly disagree
     assert not report.ok
@@ -301,13 +303,13 @@ def test_gz06_flagged_tolerance_sensitive():
 
 @pytest.mark.demo
 @pytest.mark.slow
-def test_screen_sensitivity_finite_gradients_and_live_detection():
+def test_handle_sensitivity_finite_gradients_and_live_detection():
     """The sensitivity screen must return finite reverse-mode gradients through
     the three stiff SBML models and detect a responsive reporter. CDKN1A
     (damage→p21) is live to genomic-instability severity in any dose regime;
     which reporters saturate is regime-dependent and not asserted here."""
     comp = build_multi_hallmark_composite(validate=False)
-    reports = screen_sensitivity(
+    reports = handle_sensitivity(
         comp,
         MULTI_HALLMARK_REPORTERS,
         ["Genomic Instability"],
@@ -340,7 +342,7 @@ def test_screenreport_blocking_is_only_exploding(kwargs, blocking):
     max|y_loose - y_tight| reaches full amplitude on a limit cycle once a
     slight period difference has accumulated half a period of phase.
     """
-    report = ScreenReport(
+    report = NumericalReport(
         "m",
         kwargs.pop("exploding", False),
         kwargs.pop("vanishing", False),
@@ -353,7 +355,7 @@ def test_screenreport_blocking_is_only_exploding(kwargs, blocking):
 
 
 def test_tolerance_advisory_names_the_tolerance_to_use():
-    report = ScreenReport(
+    report = NumericalReport(
         "m",
         False,
         False,
@@ -371,7 +373,7 @@ def test_tolerance_advisory_names_the_tolerance_to_use():
 
 
 def test_clean_report_has_no_advisories():
-    report = ScreenReport("m", False, False, False, 1.0, 1e-9, tunes=True)
+    report = NumericalReport("m", False, False, False, 1.0, 1e-9, tunes=True)
     assert report.ok and not report.blocking
     assert report.advisories == ()
 
@@ -447,7 +449,7 @@ def test_screen_takes_an_absolute_tolerance():
         def derivative(self, t, state):
             return {"x": -self.rate * state["x"]}
 
-    (report,) = screen(
+    (report,) = numerical_check(
         single_process_composite(MolarDecay()), 5.0, atol=1e-18, n_save=50
     )
     assert report.ok, report.detail
@@ -479,7 +481,7 @@ def test_agreed_growth_is_growth_not_divergence(tmp_path):
     path = tmp_path / "grow.xml"
     path.write_text(GROWTH_SBML)
     proc = process_from_sbml(str(path), name="g")
-    (report,) = screen(single_process_composite(proc), 10.0)
+    (report,) = numerical_check(single_process_composite(proc), 10.0)
     assert report.growing and not report.exploding
     assert not report.framework_suspect and not report.blocking
     assert any("growth" in a for a in report.advisories)
@@ -517,7 +519,7 @@ def test_an_undefined_assigned_quantity_is_named_not_called_divergence(
     path = tmp_path / "frac.xml"
     path.write_text(UNDEFINED_FRACTION_SBML)
     proc = process_from_sbml(str(path), name="f")
-    (report,) = screen(single_process_composite(proc), 5.0)
+    (report,) = numerical_check(single_process_composite(proc), 5.0)
     assert not report.exploding and not report.framework_suspect
     assert report.undefined_assigned == ("f/frac",)
     assert any("undefined" in a for a in report.advisories)
@@ -558,7 +560,7 @@ def test_a_process_with_no_integrated_state_screens_clean():
     composite with a dose drive can be screened member by member."""
     from hallsim.models.forcing import PulseSource
 
-    (report,) = screen(single_process_composite(PulseSource()), 10.0)
+    (report,) = numerical_check(single_process_composite(PulseSource()), 10.0)
     assert report.ok and not report.vanishing
     assert "no integrated state" in report.detail
 
@@ -580,7 +582,7 @@ def test_states_that_never_leave_zero_are_named():
         def derivative(self, t, state):
             return {"x": -self.rate * state["x"], "y": 0.0 * state["y"]}
 
-    (report,) = screen(single_process_composite(Stranded()), 10.0)
+    (report,) = numerical_check(single_process_composite(Stranded()), 10.0)
     assert any(k.endswith("/y") for k in report.constant_zero), report
     assert not any(k.endswith("/x") for k in report.constant_zero)
     assert "never leaves zero" in report.detail
@@ -620,11 +622,11 @@ def test_a_member_is_screened_from_the_composites_start():
         initial={"c/x": 100.0},
         semantic_validation=False,
     )
-    (moved,) = screen(comp, 5.0, check_tunability=False)
+    (moved,) = numerical_check(comp, 5.0, check_tunability=False)
     assert moved.max_abs == pytest.approx(100.0)
     assert "composite's start" in moved.detail
 
-    (own,) = screen(
+    (own,) = numerical_check(
         single_process_composite(_Decay(), "d"), 5.0, check_tunability=False
     )
     assert own.max_abs == pytest.approx(4.0)
@@ -640,7 +642,7 @@ def test_a_coupled_input_takes_the_composites_value_not_a_probe():
         initial={"c/x": 7.0},
         semantic_validation=False,
     )
-    (w,) = screen(comp, {"w": 5.0}, check_tunability=False)
+    (w,) = numerical_check(comp, {"w": 5.0}, check_tunability=False)
     assert w.name == "w"
     assert w.max_abs == pytest.approx(7.0)
     assert not w.undriven and not w.vanishing
@@ -654,12 +656,12 @@ def test_one_window_screens_every_member_and_a_dict_only_the_named():
         topology={"d": {"x": "c/x"}, "w": {"x": "c/w", "u": "c/x"}},
         semantic_validation=False,
     )
-    every = screen(comp, 5.0, check_tunability=False)
+    every = numerical_check(comp, 5.0, check_tunability=False)
     assert [r.name for r in every] == ["d", "w"]
-    named = screen(comp, {"d": 5.0}, check_tunability=False)
+    named = numerical_check(comp, {"d": 5.0}, check_tunability=False)
     assert [r.name for r in named] == ["d"]
     with pytest.raises(ValueError, match="no continuous process named"):
-        screen(comp, {"nope": 1.0}, check_tunability=False)
+        numerical_check(comp, {"nope": 1.0}, check_tunability=False)
 
 
 def test_a_state_nothing_reads_is_not_divergence():
@@ -681,7 +683,7 @@ def test_a_state_nothing_reads_is_not_divergence():
                 "sink": 1e2 * (t + 1.0) ** 2,
             }
 
-    (r,) = screen(
+    (r,) = numerical_check(
         single_process_composite(_WithSink()),
         t_end=100.0,
         check_tunability=False,
@@ -734,7 +736,7 @@ def test_terminality_is_read_from_the_composite_not_the_wrapper():
         },
         semantic_validation=False,
     )
-    alone = screen(
+    alone = numerical_check(
         single_process_composite(Source(), "src"),
         t_end=100.0,
         check_tunability=False,
@@ -743,7 +745,7 @@ def test_terminality_is_read_from_the_composite_not_the_wrapper():
 
     src = next(
         r
-        for r in screen(comp, 100.0, check_tunability=False)
+        for r in numerical_check(comp, 100.0, check_tunability=False)
         if r.name == "src"
     )
     assert src.terminal == ()  # the neighbour reads it, so it is judged
@@ -764,7 +766,7 @@ def test_a_dependency_declaration_that_omits_a_read_cannot_grant_exemption():
         def derivative(self, t, state):
             return {"x": 0.5 * state["x"]}  # but it reads x
 
-    (r,) = screen(
+    (r,) = numerical_check(
         single_process_composite(Liar()),
         t_end=60.0,
         check_tunability=False,

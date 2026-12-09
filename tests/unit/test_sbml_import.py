@@ -487,8 +487,9 @@ def test_jws_source_scheme_resolves_without_touching_biomodels(monkeypatch):
 
 def test_an_assignment_rule_species_keeps_its_annotation():
     """A curated deposit states its observables as assignment-rule species and
-    annotates those, so dropping their ontology loses exactly the ones a
-    readout is built from."""
+    annotates those, so dropping the annotation loses exactly the ones a
+    readout is built from. The qualifier comes with it: this protein is
+    encoded by STAT1, which is not the same as being the STAT1 transcript."""
     from hallsim.process import PortRole
     from hallsim.sbml_import import process_from_sbml
     from demos.models.sbml import sbml_source
@@ -500,12 +501,13 @@ def test_an_assignment_rule_species_keeps_its_annotation():
     )
     schema = process_from_sbml(str(path), name="stat1").ports_schema()
     annotated = {
-        n: s.ontology
+        n: s.annotations
         for n, s in schema.items()
-        if s.role is PortRole.ASSIGNED and s.ontology
+        if s.role is PortRole.ASSIGNED and s.annotations
     }
     assert annotated, "assignment-rule ports lost their MIRIAM annotations"
-    assert annotated["Stat1ex"]["hgnc.symbol"] == "STAT1"
+    assert ("isEncodedBy", "hgnc.symbol", "STAT1") in annotated["Stat1ex"]
+    assert schema["Stat1ex"].ontology == {}
 
 
 class TestLiveParameterDrivers:
@@ -632,7 +634,7 @@ class TestIdentitySurvivesRoleChange:
             .with_input_driver("Irradiation", "dose_in")
             .ports_schema()["dose_in"]
         )
-        assert port.ontology.get("sbo") == "SBO:0000405"
+        assert ("isVersionOf", "sbo", "SBO:0000405") in port.annotations
 
     def test_a_driven_boundary_input_keeps_its_published_value(self):
         """Defaulting a driver port to 0 runs the model at zero insulin until
@@ -649,9 +651,15 @@ class TestIdentitySurvivesRoleChange:
         """Identity belongs to the quantity, not to whichever port is
         addressing it, so it must not depend on having called a driver."""
         proc = self._proc()
-        assert proc.identity_of("Insulin").get("chebi") == "CHEBI:5931"
-        assert proc.identity_of("Amino_Acids").get("chebi") == "CHEBI:33709"
-        assert proc.identity_of("Irradiation").get("sbo") == "SBO:0000405"
+        assert proc.annotations_of("Insulin") == (
+            ("is", "chebi", "CHEBI:5931"),
+        )
+        assert proc.annotations_of("Amino_Acids") == (
+            ("isVersionOf", "chebi", "CHEBI:33709"),
+        )
+        assert proc.annotations_of("Irradiation") == (
+            ("isVersionOf", "sbo", "SBO:0000405"),
+        )
 
     def test_identity_does_not_depend_on_which_vector_holds_it(self):
         """Insulin is a constants-vector parameter and Irradiation a boundary
@@ -660,7 +668,7 @@ class TestIdentitySurvivesRoleChange:
         assert "Insulin" in proc._param_names
         assert "Irradiation" in proc._w_names
         for name in ("Insulin", "Irradiation"):
-            assert proc.identity_of(name)
+            assert proc.annotations_of(name)
 
 
 class TestAConstantBoundaryInputIsSettable:

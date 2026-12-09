@@ -137,9 +137,10 @@ def biomodels_record(model_id, timeout: float = 30.0) -> dict:
 
 
 def _accession(model_id) -> str:
-    """``10`` → ``BIOMD0000000010``; a string accession passes through."""
-    if isinstance(model_id, int):
-        return f"BIOMD{model_id:010d}"
+    """``10`` or ``"10"`` → ``BIOMD0000000010``; a string accession passes
+    through."""
+    if isinstance(model_id, int) or str(model_id).isdigit():
+        return f"BIOMD{int(model_id):010d}"
     return str(model_id)
 
 
@@ -270,7 +271,7 @@ def search_biomodels(
     way. **Uncurated deposits are returned by default**: curation status is
     EBI's editorial queue, not a property of the model — it is 53% of the
     corpus (1,692 of 3,212), it holds the only CXCL8 and CCL2 models in the
-    repository, and :func:`hallsim.intake.triage_sbml` is a better admission
+    repository, and :func:`hallsim.intake.screen_sbml` is a better admission
     test than someone else's backlog. Pass ``curated_only=True`` to restrict.
 
     ``sbml_only`` drops the MATLAB/R/other-format entries the search also
@@ -917,6 +918,11 @@ SOURCES = {
     "physiome": search_physiome,
 }
 
+#: Searched when no source is named. BioSimulations is asked by name only:
+#: its projects are BioModels deposits hosted again, which the BioModels
+#: search already returns, or archives no fetcher here reads.
+DEFAULT_SOURCES = tuple(s for s in SOURCES if s != "biosimulations")
+
 
 def search_for_model(
     query: str,
@@ -924,7 +930,8 @@ def search_for_model(
     sources: list[str] | None = None,
     **kwargs,
 ) -> list[ModelCandidate]:
-    """Search every registered repository for ``query``.
+    """Search the repositories in ``sources`` for ``query``,
+    :data:`DEFAULT_SOURCES` when none is named.
 
     A source that errors is logged and skipped, so one repository being down
     does not abort a swarm run. Returns candidates in source-registration
@@ -933,7 +940,7 @@ def search_for_model(
     import time
     from concurrent.futures import ThreadPoolExecutor
 
-    names = sources if sources is not None else list(SOURCES)
+    names = sources if sources is not None else list(DEFAULT_SOURCES)
     searches = {}
     for name in names:
         search = SOURCES.get(name)

@@ -18,7 +18,7 @@ def test_a_modeldb_ode_is_triaged_through_the_xpp_importer(
         "model_files",
         lambda mid, src, timeout: asked.append((mid, src)) or [ode],
     )
-    v = intake.triage_model("266", "modeldb")
+    v = intake.screen_model("266", "modeldb")
     assert asked == [("266", "modeldb")]
     assert v.name == "modeldb:266"
     assert v.status in ("pass", "flag") and v.escalate
@@ -30,7 +30,7 @@ def test_a_modeldb_ode_is_triaged_through_the_xpp_importer(
 def test_a_local_ode_file_takes_the_same_route(tmp_path):
     ode = tmp_path / "toy.ode"
     ode.write_text(ODE)
-    v = intake.triage_model(str(ode))
+    v = intake.screen_model(str(ode))
     assert v.name == str(ode) and v.n_species == 2
 
 
@@ -40,11 +40,11 @@ def test_a_rehosted_biomodels_deposit_is_triaged_as_the_original(
     seen = []
     monkeypatch.setattr(
         intake,
-        "triage_sbml",
+        "screen_sbml",
         lambda mid, **kw: seen.append(mid)
-        or intake.TriageVerdict(name=str(mid), status="pass"),
+        or intake.ScreenVerdict(name=str(mid), status="pass"),
     )
-    v = intake.triage_model("BIOMD0000000582_tellurium_x", "biosimulations")
+    v = intake.screen_model("BIOMD0000000582_tellurium_x", "biosimulations")
     assert seen == ["BIOMD0000000582"] and v.escalate
     assert search_models.canonical_deposit(157, "biomodels") == (
         157,
@@ -53,7 +53,7 @@ def test_a_rehosted_biomodels_deposit_is_triaged_as_the_original(
 
 
 def test_a_repository_without_a_fetcher_is_unscreenable_not_an_error():
-    v = intake.triage_model("a-project", "biosimulations")
+    v = intake.screen_model("a-project", "biosimulations")
     assert v.status == "unscreenable" and not v.escalate
     assert "biosimulations" in v.blockers[0]
 
@@ -67,11 +67,11 @@ def test_a_fetched_sbml_goes_through_the_sbml_gate_under_its_hit_name(
     given = {}
     monkeypatch.setattr(
         intake,
-        "triage_sbml",
+        "screen_sbml",
         lambda mid, **kw: given.update(mid=mid, **kw)
-        or intake.TriageVerdict(name=str(mid), status="flag"),
+        or intake.ScreenVerdict(name=str(mid), status="flag"),
     )
-    v = intake.triage_model("glycolysis1", "jws", t_end=5.0, produces="ATP")
+    v = intake.screen_model("glycolysis1", "jws", t_end=5.0, produces="ATP")
     assert v.name == "jws:glycolysis1" and v.status == "flag"
     assert given["mid"] == str(sbml) and given["t_end"] == 5.0
     assert given["produces"] == "ATP"
@@ -83,7 +83,7 @@ def test_a_deposit_with_no_model_file_is_unscreenable(tmp_path, monkeypatch):
         "model_files",
         lambda *a: [tmp_path / "readme.txt", tmp_path / "run.m"],
     )
-    v = intake.triage_model("1", "modeldb")
+    v = intake.screen_model("1", "modeldb")
     assert v.status == "unscreenable"
     assert "readme.txt, run.m" in v.blockers[0]
 
@@ -93,6 +93,6 @@ def test_a_fetch_that_fails_is_unscreenable(monkeypatch):
         raise OSError("connection refused")
 
     monkeypatch.setattr(search_models, "model_files", refuse)
-    v = intake.triage_model("e/1", "physiome")
+    v = intake.screen_model("e/1", "physiome")
     assert v.status == "unscreenable"
     assert v.blockers == ("fetch failed: OSError: connection refused",)

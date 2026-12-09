@@ -12,7 +12,7 @@ what it is cited for; that is exactly what the panel is for. It can reject a
 model that will not parse, has no declared clock, sits far from its own rest
 state, or blows up. Those never reach a reviewer.
 
-    verdict = triage_sbml(157)
+    verdict = screen_sbml(157)
     if verdict.escalate:
         ...  # hand to the panel
 """
@@ -36,7 +36,7 @@ ANNOTATION_FLAG = 0.5
 
 
 @dataclass(frozen=True)
-class TriageVerdict:
+class ScreenVerdict:
     """Mechanical screen of one model. ``escalate`` gates the review panel."""
 
     name: str
@@ -546,7 +546,7 @@ def persistence(
     )
 
 
-def triage_process(
+def screen_process(
     process,
     t_end: float,
     *,
@@ -555,7 +555,7 @@ def triage_process(
     produces: str | None = None,
     sweep: tuple | None = None,
     reporters=(),
-) -> TriageVerdict:
+) -> ScreenVerdict:
     """Screen one already-imported process. ``xml_path`` adds SBML metadata.
 
     ``produces`` is a regex for the quantity the deposit is being considered
@@ -571,7 +571,7 @@ def triage_process(
     still usable at a different operating point.
     """
     from hallsim.composite import single_process_composite
-    from hallsim.diagnostics import screen
+    from hallsim.diagnostics import numerical_check
 
     label = name or getattr(process, "name", type(process).__name__)
     blockers: list[str] = []
@@ -595,7 +595,7 @@ def triage_process(
         from hallsim.sbml_core import unsupported_features
         from hallsim.sbml_import import (
             _extract_native_time_seconds,
-            _extract_species_ontology,
+            _species_annotations,
         )
         from hallsim.sbml_read import read_sbml
 
@@ -658,9 +658,11 @@ def triage_process(
                 )
             else:
                 flags.append(text)
-        ontology = _extract_species_ontology(xml_path)
-        if ontology:
-            coverage = sum(bool(v) for v in ontology.values()) / len(ontology)
+        annotated = _species_annotations(xml_path)
+        if annotated:
+            coverage = sum(bool(v) for v in annotated.values()) / len(
+                annotated
+            )
             if coverage < ANNOTATION_FLAG:
                 flags.append(
                     f"only {coverage:.0%} of species carry an ontology ID — "
@@ -693,7 +695,7 @@ def triage_process(
 
     report = None
     try:
-        (report,) = screen(single_process_composite(process), t_end)
+        (report,) = numerical_check(single_process_composite(process), t_end)
         if report.blocking:
             blockers.append(f"numerical screen: {report}")
         else:
@@ -791,7 +793,7 @@ def triage_process(
             flags.append(f"coupling sweep failed: {type(exc).__name__}: {exc}")
 
     status = "reject" if blockers else ("flag" if flags else "pass")
-    return TriageVerdict(
+    return ScreenVerdict(
         name=label,
         status=status,
         blockers=tuple(blockers),
@@ -811,7 +813,7 @@ def triage_process(
 DEFAULT_TRIAGE_T_END = 10.0
 
 
-def triage_horizon(model_id, xml_path=None) -> float:
+def screen_horizon(model_id, xml_path=None) -> float:
     """The horizon to screen ``model_id`` over: its own, or the default.
 
     Prefers the deposit's authored SED-ML horizon, which is stated in the same
@@ -839,7 +841,7 @@ def triage_horizon(model_id, xml_path=None) -> float:
     return DEFAULT_TRIAGE_T_END
 
 
-def triage_sbml(
+def screen_sbml(
     model_id,
     t_end: float | None = None,
     name: str = "m",
@@ -847,7 +849,7 @@ def triage_sbml(
     produces: str | None = None,
     sweep: tuple | None = None,
     reporters=(),
-) -> TriageVerdict:
+) -> ScreenVerdict:
     """Import a BioModels ID or local SBML path, then triage it.
 
     An import that raises is itself a reject — that is the cheapest possible
@@ -872,7 +874,7 @@ def triage_sbml(
         xml_path, _ = _resolve_source(model_id, name)
         process = process_from_sbml(model_id, name=name)
     except Exception as exc:
-        return TriageVerdict(
+        return ScreenVerdict(
             name=str(model_id),
             status="reject",
             blockers=(f"import failed: {type(exc).__name__}: {exc}",),
@@ -882,9 +884,9 @@ def triage_sbml(
                 else _extract_native_time_seconds(str(xml_path))[1]
             ),
         )
-    return triage_process(
+    return screen_process(
         process,
-        triage_horizon(model_id, xml_path) if t_end is None else t_end,
+        screen_horizon(model_id, xml_path) if t_end is None else t_end,
         xml_path=str(xml_path),
         name=str(model_id),
         produces=produces,
@@ -900,11 +902,11 @@ _SBML_ROUTE = (".xml", ".sbml", ".cps", ".cellml")
 _XPP_ROUTE = (".ode",)
 
 
-def _unscreenable(label: str, why: str) -> TriageVerdict:
-    return TriageVerdict(name=label, status="unscreenable", blockers=(why,))
+def _unscreenable(label: str, why: str) -> ScreenVerdict:
+    return ScreenVerdict(name=label, status="unscreenable", blockers=(why,))
 
 
-def triage_model(
+def screen_model(
     model_id,
     source: str = "biomodels",
     t_end: float | None = None,
@@ -912,10 +914,10 @@ def triage_model(
     *,
     timeout: float = 120.0,
     **screening,
-) -> TriageVerdict:
+) -> ScreenVerdict:
     """Triage a deposit from any repository the model search lists, fetched
     through that repository's own fetcher: BioModels and the ids
-    :func:`triage_sbml` takes, JWS Online, Physiome (CellML), ModelDB
+    :func:`screen_sbml` takes, JWS Online, Physiome (CellML), ModelDB
     (XPPAUT ``.ode``, imported through :mod:`hallsim.xpp_import`), a paper's
     supplement. A local path to any of those formats is read directly. A
     re-hosted BioModels deposit is screened as the original.
@@ -923,7 +925,7 @@ def triage_model(
     A repository with no fetcher, a deposit holding no file an importer
     reads, or a fetch that fails is ``unscreenable``: reported, never
     raised, since an unscreened hit is still a hit. ``screening`` goes to
-    :func:`triage_process` (``produces``, ``sweep``, ``reporters``).
+    :func:`screen_process` (``produces``, ``sweep``, ``reporters``).
     """
     import os
     from dataclasses import replace
@@ -935,7 +937,7 @@ def triage_model(
         model_id
     )
     if source == "biomodels" and not local:
-        return triage_sbml(
+        return screen_sbml(
             model_id, t_end=t_end, name=name or "m", **screening
         )
     if local:
@@ -957,7 +959,7 @@ def triage_model(
         for route in (_SBML_ROUTE, _XPP_ROUTE)
     }
     if by_route[_SBML_ROUTE] is not None:
-        verdict = triage_sbml(
+        verdict = screen_sbml(
             by_route[_SBML_ROUTE], t_end=t_end, name=name or "m", **screening
         )
         return replace(verdict, name=label)
@@ -972,12 +974,12 @@ def triage_model(
     try:
         process = process_from_xpp(path, name=name or "m")
     except Exception as exc:  # noqa: BLE001 - an import that raises rejects
-        return TriageVerdict(
+        return ScreenVerdict(
             name=label,
             status="reject",
             blockers=(f"import failed: {type(exc).__name__}: {exc}",),
         )
-    return triage_process(
+    return screen_process(
         process,
         DEFAULT_TRIAGE_T_END if t_end is None else t_end,
         name=label,
@@ -1126,9 +1128,9 @@ def published_fit_chi2(
     return report
 
 
-def triage_batch(model_ids, t_end: float = 10.0) -> list[TriageVerdict]:
+def screen_batch(model_ids, t_end: float = 10.0) -> list[ScreenVerdict]:
     """Triage a candidate list, keeping order. Never raises on one bad model."""
-    verdicts = [triage_sbml(m, t_end=t_end) for m in model_ids]
+    verdicts = [screen_sbml(m, t_end=t_end) for m in model_ids]
     kept = sum(v.escalate for v in verdicts)
     log.info(
         "triage: %d/%d escalate to the panel (%d rejected)",

@@ -15,5 +15,5 @@ of them.
 Nothing here imports the rest of the package, and a test keeps it so. A
 hit is a record of what a repository holds; whether the framework can use
 it — a model that emits a quantity, a dataset that measures one — is
-decided in :mod:`hallsim.screens`.
+decided in :mod:`hallsim.candidates`.
 """

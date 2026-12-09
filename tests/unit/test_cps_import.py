@@ -68,10 +68,10 @@ def test_process_from_sbml_routes_a_cps_path(cps_file):
 
 
 def test_a_converted_model_triages(cps_file):
-    from hallsim.intake import triage_process
+    from hallsim.intake import screen_process
     from hallsim.sbml_import import process_from_sbml
 
-    verdict = triage_process(
+    verdict = screen_process(
         process_from_sbml(str(cps_file), name="fixture"), 10.0, name="fixture"
     )
     assert verdict.status in ("pass", "flag")

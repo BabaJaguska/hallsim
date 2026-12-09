@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import enum
-from typing import Any
+from typing import Any, NamedTuple
 
 import equinox as eqx
 import jax.numpy as jnp
@@ -273,6 +273,37 @@ class PortRole(enum.Enum):
 # ---------------------------------------------------------------------------
 
 
+class Annotation(NamedTuple):
+    """One statement a source makes about a quantity: how it relates
+    (``qualifier``) to an entry (``identifier``) of a registry
+    (``namespace``).
+
+    The qualifier is MIRIAM's, spelled as libsbml spells it. ``is`` asserts
+    identity. ``isVersionOf`` says the quantity is a kind of that entry (a
+    phosphorylated form), ``hasPart`` that it is a complex containing it,
+    ``isEncodedBy`` that the entry is its gene, ``isHomologTo`` that the
+    entry is the corresponding molecule in another organism.
+    """
+
+    qualifier: str
+    namespace: str
+    identifier: str
+
+
+#: The qualifier that licenses an identity join.
+IDENTITY = "is"
+
+
+def identity(annotations) -> dict[str, str]:
+    """``{namespace: identifier}`` over the annotations that assert identity,
+    the first per namespace."""
+    out: dict[str, str] = {}
+    for qualifier, namespace, identifier in annotations:
+        if qualifier == IDENTITY:
+            out.setdefault(namespace, identifier)
+    return out
+
+
 class Port:
     """A single named connection point on a Process.
 
@@ -282,6 +313,13 @@ class Port:
     species wants. A path every claimant abstains on has no initial value and
     raises. ``units`` (``"uM"``) and ``ontology``
     (``{"GO": "GO:0006915"}``) feed the validator and LLM-assisted composition.
+
+    ``ontology`` is what the quantity *is*, and is what an identity join
+    reads. ``annotations`` is everything the source says about it, each
+    :class:`Annotation` with its qualifier, for a reader that wants more than
+    identity and says which relations it accepts. Give one of the two: an
+    ``ontology`` is recorded as ``is`` annotations, and ``annotations`` set
+    ``ontology`` to the ones that assert identity.
 
     ``reads_value`` applies to EVOLVED ports only: set it False for a **pure
     source**, one whose contribution depends on the process's other inputs
@@ -294,7 +332,8 @@ class Port:
         "default",
         "units",
         "description",
-        "ontology",
+        "_ontology",
+        "_annotations",
         "reads_value",
         "elements",
     )
@@ -308,14 +347,41 @@ class Port:
         ontology: dict[str, str] | None = None,
         reads_value: bool = True,
         elements: tuple[str, ...] | None = None,
+        annotations: tuple[Annotation, ...] | None = None,
     ) -> None:
         self.role = role
         self.default = default
         self.units = units
         self.description = description
-        self.ontology = ontology or {}
+        if annotations is not None and ontology:
+            raise ValueError(
+                "give ontology= (what the quantity is) or annotations= "
+                "(every statement, with its qualifier), not both"
+            )
+        # Whichever was given is kept as given; the other view is read off
+        # it on first use, so a schema of thousands of ports pays for
+        # neither.
+        self._ontology = None if annotations is not None else ontology or {}
+        self._annotations = annotations
         self.reads_value = reads_value
         self.elements = None if elements is None else tuple(elements)
+
+    @property
+    def ontology(self) -> dict[str, str]:
+        """``{namespace: identifier}`` for what the quantity is."""
+        if self._ontology is None:
+            self._ontology = identity(self._annotations)
+        return self._ontology
+
+    @property
+    def annotations(self) -> tuple[Annotation, ...]:
+        """Every statement about the quantity, qualifier included."""
+        if self._annotations is None:
+            self._annotations = tuple(
+                Annotation(IDENTITY, namespace, identifier)
+                for namespace, identifier in self._ontology.items()
+            )
+        return self._annotations
 
     @property
     def width(self) -> int | None:
@@ -589,6 +655,10 @@ class Process(eqx.Module):
                     "units": port.units,
                     "description": port.description,
                     "ontology": port.ontology,
+                    "annotations": [
+                        f"{qualifier} {namespace}:{identifier}"
+                        for qualifier, namespace, identifier in port.annotations
+                    ],
                 }
                 for name, port in self.ports_schema().items()
             },

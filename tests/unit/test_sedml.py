@@ -2,7 +2,7 @@
 
 import pytest
 
-from hallsim.intake import DEFAULT_TRIAGE_T_END, triage_horizon
+from hallsim.intake import DEFAULT_TRIAGE_T_END, screen_horizon
 from hallsim.sedml import authored_horizon, horizon_in
 
 SEDML = (
@@ -83,19 +83,19 @@ def test_nothing_cached_states_no_horizon(tmp_path):
     assert authored_horizon("BIOMD0000000000") is None
 
 
-class TestTriageHorizon:
+class TestScreenHorizon:
     """What the screen runs over when the caller names no window."""
 
     def test_an_authored_horizon_is_preferred_over_the_default(self, tmp_path):
         (tmp_path / "m.sedml").write_text(_doc(_course("sim", "144000")))
-        assert triage_horizon(tmp_path) == 144000.0
+        assert screen_horizon(tmp_path) == 144000.0
 
     def test_a_deposit_stating_nothing_falls_back(self, tmp_path):
-        assert triage_horizon(tmp_path) == DEFAULT_TRIAGE_T_END
+        assert screen_horizon(tmp_path) == DEFAULT_TRIAGE_T_END
 
     def test_the_stub_falls_back_rather_than_asserting_its_ten(self, tmp_path):
         """Both give 10, and they must not be confused: one is the model's
         claim and the other is ours."""
         (tmp_path / "m.sedml").write_text(_doc(_course("auto_x", "10")))
         assert authored_horizon(tmp_path) is None
-        assert triage_horizon(tmp_path) == DEFAULT_TRIAGE_T_END
+        assert screen_horizon(tmp_path) == DEFAULT_TRIAGE_T_END

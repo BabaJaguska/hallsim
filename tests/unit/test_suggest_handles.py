@@ -91,6 +91,22 @@ def test_suggestions_are_mappings_that_apply():
     assert nothing.mappings == []
 
 
+def test_a_rate_at_exactly_zero_is_a_target_and_not_a_suggestion(caplog):
+    comp = Composite(
+        processes={"dmg": Damage(k_make=0.0)},
+        topology={"dmg": {"A": "x/A", "D": "x/D", "E": "x/E"}},
+        semantic_validation=False,
+    )
+    (target,) = targets_for(comp, {"chebi": "CHEBI:16991"}, "production")
+    assert target.zero
+    with caplog.at_level("INFO", logger="hallsim.handles"):
+        made = suggest_mappings(comp, {"chebi": "CHEBI:16991"}, "production")
+        every = suggest_mappings(comp, {"chebi": "CHEBI:16991"})
+    assert made == []
+    assert [m.param_name for m in every] == ["k_fix"]
+    assert "exactly zero" in caplog.text and "dmg.k_make" in caplog.text
+
+
 def test_a_level_is_set_by_severity_and_a_zero_rate_is_refused():
     """An input level rests at 0 and severity sets it; a rate at 0 cannot be
     scaled, and the mapping says which declaration would fix that."""
@@ -129,3 +145,35 @@ def test_a_level_is_set_by_severity_and_a_zero_rate_is_refused():
     assert registry["Exposure"].summary(0.5, procs) == {"pulse.amplitude": 0.5}
     with pytest.raises(ValueError, match="level=True"):
         apply_handles(procs, {"Broken": 1.0}, registry)
+
+
+class Bound(Damage):
+    """The same reactions, with D a complex that holds the annotated
+    molecule instead of being it."""
+
+    def ports_schema(self):
+        schema = super().ports_schema()
+        schema["D"] = Port(
+            role=PortRole.EVOLVED,
+            default=0.0,
+            annotations=(("hasPart", "chebi", "CHEBI:16991"),),
+        )
+        return schema
+
+
+def test_a_weaker_annotation_is_reached_and_says_how():
+    comp = Composite(
+        processes={"dmg": Bound()},
+        topology={"dmg": {"A": "x/A", "D": "x/D", "E": "x/E"}},
+        semantic_validation=False,
+    )
+    (made,) = targets_for(comp, {"chebi": "CHEBI:16991"}, "production")
+    assert made.matched == ("hasPart", "chebi", "CHEBI:16991")
+    (m,) = suggest_mappings(comp, {"chebi": "CHEBI:16991"}, "production")
+    assert "hasPart chebi:CHEBI:16991" in m.description
+    assert (
+        targets_for(
+            comp, {"chebi": "CHEBI:16991"}, "production", qualifiers=("is",)
+        )
+        == []
+    )

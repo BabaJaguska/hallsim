@@ -34,6 +34,7 @@ import numpy as np
 from hallsim.process import PortRole, Process, ProcessKind
 from hallsim.tracing import is_traced
 from hallsim.store import (
+    _same_default,
     as_paths,
     build_initial_store,
     read_write_paths,
@@ -849,9 +850,27 @@ class Composite(eqx.Module):
             # A nested start follows its path. Where a redirected start lands
             # on a path that declares its own, the path's own stands.
             kept = {q: v for q, v in sub_initial.items() if q not in rewire}
+            dropped = []
             for q, v in sub_initial.items():
                 if q in rewire:
-                    kept.setdefault(rewire[q], v)
+                    stands = kept.setdefault(rewire[q], v)
+                    if rewire[q] not in (initial or {}) and not _same_default(
+                        stands, v
+                    ):
+                        dropped.append((q, v, rewire[q], stands))
+            if dropped:
+                log.warning(
+                    "%d merged path(s) start from the value of the path "
+                    "they were merged onto, and their own differs. Declare "
+                    "the start with initial={path: value} where the kept "
+                    "one is not the one meant:\n%s",
+                    len(dropped),
+                    "\n".join(
+                        f"  {onto} starts at {np.asarray(stands)}; "
+                        f"{q} had {np.asarray(v)}"
+                        for q, v, onto, stands in dropped
+                    ),
+                )
             sub_initial = kept
         # Name-sorted at construction, not at each consumer. JAX sorts dict
         # keys whenever it flattens a pytree, so an unsorted `processes` makes

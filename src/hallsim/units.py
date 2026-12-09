@@ -39,11 +39,14 @@ def conversion_factor(from_u: str | None, to_u: str | None) -> float:
     if not a or not b or a == b:
         return 1.0
     try:
-        src, dst = UREG.parse_expression(a), UREG.parse_expression(b)
+        src = UREG.Quantity(UREG.parse_expression(a))
+        dst = UREG.Quantity(UREG.parse_expression(b))
     except Exception:
         return 1.0
+    # A unit string may carry a number ("60 * second"), and pint converts to
+    # the destination's units alone, so its own number divides out here.
     try:
-        one = float(src.to(dst).magnitude)
+        one = float(src.to(dst.units).magnitude / dst.magnitude)
     except pint.DimensionalityError as e:
         raise ValueError(f"incompatible units {a!r} -> {b!r}: {e}") from e
     except Exception:
@@ -51,7 +54,7 @@ def conversion_factor(from_u: str | None, to_u: str | None) -> float:
     # A ratio-scale unit satisfies f(2) == 2 f(1). An affine one does not, and
     # pint refuses the doubling outright — either answer means "not a scale".
     try:
-        two = float((2 * src).to(dst).magnitude)
+        two = float((2 * src).to(dst.units).magnitude / dst.magnitude)
         linear = math.isclose(two, 2.0 * one, rel_tol=1e-9, abs_tol=0.0)
     except pint.DimensionalityError as e:
         raise ValueError(f"incompatible units {a!r} -> {b!r}: {e}") from e

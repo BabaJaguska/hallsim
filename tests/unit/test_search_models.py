@@ -23,6 +23,9 @@ def test_all_sources_registered():
         "biosimulations",
         "physiome",
     }
+    assert set(models.SOURCES) - set(models.DEFAULT_SOURCES) == {
+        "biosimulations"
+    }
 
 
 def test_every_source_takes_query_and_limit():
@@ -134,6 +137,8 @@ def test_accession_pads_an_integer_id():
 
     assert _accession(10) == "BIOMD0000000010"
     assert _accession(632) == "BIOMD0000000632"
+    # a command line hands the number over as text
+    assert _accession("175") == "BIOMD0000000175"
     # a string accession passes through, including the uncurated MODEL branch
     assert _accession("MODEL2307050001") == "MODEL2307050001"
 
@@ -343,7 +348,7 @@ class TestJWSOnline:
 
     def test_uncurated_returned_by_default_and_flagged(self, monkeypatch):
         """Curation status is the repository's editorial queue, not a property
-        of the model, so it is reported rather than filtered on — `triage_sbml`
+        of the model, so it is reported rather than filtered on — `screen_sbml`
         is the admission test."""
         self._patched(monkeypatch)
         (hit,) = [c for c in models.search_jws("draft") if c.id == "draft1"]
@@ -394,7 +399,7 @@ class TestBioModelsSearchFilters:
 
     def test_uncurated_returned_by_default_and_flagged(self, monkeypatch):
         """Curation status is EBI's editorial queue, not a property of the
-        model; `triage_sbml` is the admission test."""
+        model; `screen_sbml` is the admission test."""
         self._spy(monkeypatch)
         got = models.search_biomodels("q", limit=25)
         uncurated = [c for c in got if not c.curated]
@@ -461,7 +466,7 @@ def test_sources_are_asked_in_parallel_and_kept_in_order(monkeypatch):
         models, "SOURCES", {"a": slow("a"), "b": slow("b"), "c": slow("c")}
     )
     started = time.perf_counter()
-    hits = models.search_for_model("x")
+    hits = models.search_for_model("x", sources=["a", "b", "c"])
     assert time.perf_counter() - started < 1.0  # not 3 x 0.4 s
     assert [h.source for h in hits] == ["a", "b", "c"]
 

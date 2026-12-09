@@ -586,7 +586,7 @@ def match_models(
     }
 
 
-def screen_dataset(
+def gate_dataset(
     cand: DatasetCandidate,
     models: list[ModelIds],
     *,
@@ -628,7 +628,7 @@ def screen_dataset(
         "raw": {
             "kind": cand.kind,
             # Untruncated: the text route reads it, so a capped copy makes
-            # `rescreen` disagree with the run that wrote the row. A third
+            # `regate` disagree with the run that wrote the row. A third
             # of descriptions were losing their tail at 600 characters.
             "summary": cand.summary,
             "samples": list(cand.samples),
@@ -723,7 +723,7 @@ def candidate_of(row: dict) -> DatasetCandidate:
     )
 
 
-def rescreen(
+def regate(
     run_dir,
     models: list[ModelIds],
     *,
@@ -733,7 +733,7 @@ def rescreen(
     with_design: bool = False,
     workers: int = 4,
 ) -> int:
-    """Screen every stored row again from its raw part, under the current
+    """Judge every stored row again from its raw part, under the current
     gates and models, rewriting ``rows.jsonl`` in place. Returns the count.
 
     ``with_files`` fetches the file list for every row that, screened under
@@ -765,15 +765,15 @@ def rescreen(
         i: candidate_of(old) for i, old in enumerate(rows) if old.get("raw")
     }
 
-    def screened(i: int) -> dict:
-        new = screen_dataset(
+    def gated(i: int) -> dict:
+        new = gate_dataset(
             cands[i], models, route=rows[i]["route"], resolve=resolve
         )
         if "resolved" in rows[i] and "resolved" not in new:
             new["resolved"] = rows[i]["resolved"]
         return new
 
-    out = [screened(i) if i in cands else old for i, old in enumerate(rows)]
+    out = [gated(i) if i in cands else old for i, old in enumerate(rows)]
     if with_factors:
         need = [
             i
@@ -790,7 +790,7 @@ def rescreen(
                 i = futures[future]
                 try:
                     cands[i] = replace(cands[i], factors=future.result())
-                    out[i] = screened(i)
+                    out[i] = gated(i)
                 except Exception as exc:  # noqa: BLE001 - row stays as is
                     log.info("%s: no factors (%s)", cands[i].accession, exc)
                 if done % 200 == 0 or done == len(need):
@@ -810,7 +810,7 @@ def rescreen(
                 i = futures[future]
                 try:
                     cands[i] = replace(cands[i], stated=future.result())
-                    out[i] = screened(i)
+                    out[i] = gated(i)
                 except Exception as exc:  # noqa: BLE001 - row stays as is
                     log.info("%s: no design (%s)", cands[i].accession, exc)
                 if done % 100 == 0 or done == len(need):
@@ -845,7 +845,7 @@ def rescreen(
                 done += 1
                 try:
                     cands[i] = replace(cands[i], files=future.result())
-                    out[i] = screened(i)
+                    out[i] = gated(i)
                 except Exception as exc:  # noqa: BLE001 - row stays unchecked
                     failed += 1
                     log.info("%s: no file list (%s)", cands[i].accession, exc)
@@ -1010,7 +1010,7 @@ def run_papers(
                         except Exception as exc:  # noqa: BLE001
                             log.info("geo %s: %s", d.accession, exc)
                     sink.write(
-                        screen_dataset(
+                        gate_dataset(
                             cand, models, route="papers", resolve=resolve
                         )
                     )
@@ -1044,7 +1044,7 @@ def run_geo(
     ):
         if not sink.has("geo", cand):
             sink.write(
-                screen_dataset(cand, models, route="geo", resolve=resolve)
+                gate_dataset(cand, models, route="geo", resolve=resolve)
             )
         n += 1
         if limit and n >= limit:
@@ -1091,7 +1091,7 @@ def run_ebi(
                 continue
             if not sink.has("ebi", cand):
                 sink.write(
-                    screen_dataset(cand, models, route="ebi", resolve=resolve)
+                    gate_dataset(cand, models, route="ebi", resolve=resolve)
                 )
             n += 1
             if limit and n >= limit:
@@ -1130,7 +1130,7 @@ def _run_stream(
                 sink.note(f"{cand.accession}: {exc}")
         if not sink.has(route, cand):
             sink.write(
-                screen_dataset(cand, models, route=route, resolve=resolve)
+                gate_dataset(cand, models, route=route, resolve=resolve)
             )
         n += 1
         if limit and n >= limit:
@@ -1340,13 +1340,13 @@ def load_rows(run_dir):
 
 def funnel(df) -> list[tuple[str, int]]:
     """The gate counts, listed first. Rows written under an earlier set of
-    gates lack the columns and are refused rather than misread: rescreen
+    gates lack the columns and are refused rather than misread: regate
     them and the report follows."""
     missing = [g for g in GATES if g not in df]
     if missing:
         raise ValueError(
             f"rows carry no {', '.join(missing)} gate; they were screened "
-            "under earlier rules, so rescreen the run before reporting it"
+            "under earlier rules, so regate the run before reporting it"
         )
     out = [("listed", len(df))]
     for g in GATES:

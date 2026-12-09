@@ -35,7 +35,9 @@ simulate demo stiffness
 The README stays short on this; the detail lives here.
 
 `supply find-models <query>` searches BioModels, JWS Online, ModelDB,
-BioSimulations, Physiome and Europe PMC supplements from one call, and lists
+Physiome and Europe PMC supplements from one call (BioSimulations by name
+only, with `--sources`: its projects are BioModels deposits hosted again or
+archives no fetcher reads), and lists
 each hit by the role a quantity plays in its rate laws rather than by what it
 mentions — `--species` takes a regex matched against species id and display
 name, `--role` narrows to produces, consumes, reads or input. A deposit that
@@ -47,7 +49,7 @@ citation graph and lists only what passes the same screens — the seed's
 descendants and the data it was fitted to, which no text query reaches. Importers: SBML, COPASI `.cps`, XPPAUT `.ode`, and
 CellML `.cellml`, which is read through Myokit and written as SBML on the way
 in, the same route `.cps` takes. `simulate screen MODEL --source REPO` triages
-a hit from any repository the search lists (`intake.triage_model`: ModelDB's
+a hit from any repository the search lists (`intake.screen_model`: ModelDB's
 XPPAUT files go through `xpp_import`, a re-hosted BioModels deposit is
 screened as the original); a repository with no fetcher reports
 `unscreenable`, which says nothing about the model.
@@ -78,8 +80,8 @@ both are multi-hour runs against live repositories. Dated snapshots ship under
 folder's `PROVENANCE.md` first, and prefer these over a live search when the
 question is "which deposits exist and what is wrong with them".
 `hallsim.census_snapshots` reads them (`find_shipped_models`,
-`find_shipped_datasets`). `supply mcp` serves the search plus `screen_models`,
-`triage_model`, `census_models` and `census_datasets` to any MCP client;
+`find_shipped_datasets`). `supply mcp` serves the search plus `species_roles`,
+`screen_model`, `census_models` and `census_datasets` to any MCP client;
 composing and simulating stay in Python.
 
 **Five traps in those tables, each of which has cost someone real time:**
@@ -161,7 +163,7 @@ These decide whether the framework is fast. Violating one is a performance bug, 
 ## Where to add things
 
 - **New reusable primitive** (coupling edge, clamp, event, integrator — no domain content): `src/hallsim/models/<name>.py`. Subclass `Process`, declare `ports_schema()`, implement `derivative` (or `update` / `condition`+`handler`).
-- **New domain model** (a specific biology): `demos/models/<name>.py`, never `src/hallsim/`. Provide a `build_<name>_composite()` factory. **Do not take `eriq.py`, `multi_hallmark.py` or the vendored SBML papers as templates** — they are transient-response models of aging, the wrong shape for sustained-perturbation endpoint data, and every one of them is FLAG under `intake.triage_sbml`. They are worked examples of the framework's mechanics, not exemplars of good models.
+- **New domain model** (a specific biology): `demos/models/<name>.py`, never `src/hallsim/`. Provide a `build_<name>_composite()` factory. **Do not take `eriq.py`, `multi_hallmark.py` or the vendored SBML papers as templates** — they are transient-response models of aging, the wrong shape for sustained-perturbation endpoint data, and every one of them is FLAG under `intake.screen_sbml`. They are worked examples of the framework's mechanics, not exemplars of good models.
 - **The multi-hallmark demo is a test workload, never evidence.** It is the biggest composite on hand, so most defects were found against it — that is all it is for. It is known-broken as biology (P0.14: its control arm is not a control; a constant null beats its score, P1.6). Do not cite its concordance, its reporter signs, or any number derived from it as a claim about hallsim, and never give it a promotional name — it once had one, and that set exactly the expectation this bullet exists to prevent. When something needs demonstrating, demonstrate it on the framework capability itself.
 - **Multiplicative coupling**: effects are summed via EVOLVED ports. For multiplicative coupling, route the modulating variable through a separate store path and read it via an `INPUT` port.
 - **SBML model**: `hallsim.sbml_import.process_from_sbml(...)`; discover candidates with `hallsim.search.models.search_for_model`. Vendored SBML lives under `demos/models/sbml/<author><year>/` — it is data for the examples, not part of the package.
@@ -199,7 +201,7 @@ The framework exists to be worth using. Every instance of this is evidence it cu
 - ZERO users today. Backwards compatibility is not a factor in any design decision.
 - **No sunk-cost reasoning.** If a better-validated or more-composable component supersedes existing code, replace it. Drop without ceremony.
 - **No locally-cheaper over architecturally-right.** When the design already names a tool (`Calibrator`, `Scheduler`) that fits the problem, use it — even when a quick adapter is less work. Cheap adapters around the wrong primitive compound across sessions. Warning sign: writing "this is a starting calibration, the real value should be learned by Calibrator later" — wire Calibrator now.
-  - This applies to throwaway and diagnostic code too. Drive probes through the real API (`Scheduler.run`, `analyze_groups`, `screen`) rather than re-deriving the mechanism inline. If a quick check can't be expressed through the API, that's a signal the API is missing something — add it there.
+  - This applies to throwaway and diagnostic code too. Drive probes through the real API (`Scheduler.run`, `analyze_groups`, `numerical_check`) rather than re-deriving the mechanism inline. If a quick check can't be expressed through the API, that's a signal the API is missing something — add it there.
 - **Am I patching, or fixing?** A patch makes the symptom go away and leaves the cause; a fix removes the cause and usually *deletes* code. If the change is a special case, a workaround, or a flag routing around a bug — stop, find what made it necessary, remove that instead.
 - **Ask why the obstacle exists. Do not explain it away.** Whenever something blocks you — a capability that looks missing, a limitation that looks deliberate, a number that looks wrong — *why it is that way* is a claim, and it needs the same evidence as any other claim. Grep for the capability before concluding it is absent. Read the module that produces the behaviour, not one near it. Measure, if the obstacle is a number.
   - **An explanation is how you keep the obstacle.** A limitation you can justify is one you will design around instead of removing, and a plausible reason ends the investigation that would have dissolved it. So the order matters: find out, then explain.
@@ -239,14 +241,14 @@ The framework exists to be worth using. Every instance of this is evidence it cu
 
 ## Validation methodology
 
-- **Three readout provenances, reported apart.** A correspondence in `hallsim.gene_reporters` is `derived` — an identity join of a species' annotation against the identifiers a dataset measures (`derive_readouts`), automatic and unfittable, so it is an instrument; `supplied` — stated at the call site where no identifier exists, which is an assumption and is owed a reason; or `fitted` — a regulon head (TF activity → regulon → transcriptome), which is a model and needs priors, identifiability screening and a held-out split over **perturbations**. `ConcordanceResult.by_provenance` keeps them apart; never merge them into one number.
+- **Three readout provenances, reported apart.** A correspondence in `hallsim.gene_reporters` is `derived` — an identity join of a species' annotation against the identifiers a dataset measures (`derive_readouts`), automatic and unfittable, so it is an instrument, and only an `is` annotation joins: a port keeps every annotation with its qualifier in `Port.annotations`, and one taken on with `accept=("isEncodedBy",)` comes back `supplied`; `supplied` — stated at the call site where no identifier exists, which is an assumption and is owed a reason; or `fitted` — a regulon head (TF activity → regulon → transcriptome), which is a model and needs priors, identifiability screening and a held-out split over **perturbations**. `ConcordanceResult.by_provenance` keeps them apart; never merge them into one number.
 - **No reporter set ships, and none is to be added.** A list in the library becomes the list everyone scores against whatever their biology, and it primes every user to the handful of species that already exist. Where a species carries no identifier, the answer is the caller's judgement at the call site — never a curated table, an alias list, or a "starter" set in `src/`. Domain reporter lists live with the model that owns them, under `demos/`.
 - **Calibration targets mechanism parameters and readout-head gains, never a derived or supplied correspondence.**
 - **Held-out splits are mandatory** for any reported concordance number. Same-data calibrate-and-evaluate is curve-fit, not concordance. Test on held-out data, not training data.
-- **Constituents-first rule (always, no exceptions): before composing — and before debugging a composite — verify every constituent both *runs* and *tunes* on its own.** "Runs" = a successful solver result, bounded and tolerance-insensitive (`screen`). "Tunes" = a forward-mode gradient of a summary w.r.t. one parameter is finite. A composite can only be as healthy as its parts; when one misbehaves, re-run this check first — if each part is fine, the bug is in the *composition* (coupling edge, shared tolerance, timescale grouping, reconciliation).
+- **Constituents-first rule (always, no exceptions): before composing — and before debugging a composite — verify every constituent both *runs* and *tunes* on its own.** "Runs" = a successful solver result, bounded and tolerance-insensitive (`numerical_check`). "Tunes" = a forward-mode gradient of a summary w.r.t. one parameter is finite. A composite can only be as healthy as its parts; when one misbehaves, re-run this check first — if each part is fine, the bug is in the *composition* (coupling edge, shared tolerance, timescale grouping, reconciliation).
 - Seek to understand why composites fail to converge rather than brute-forcing solvers.
 - Don't pull models from memory/training. Get them from a source that can be cited and re-downloaded: BioModels, CellML/Physiome, JWS Online, ModelDB (XPP), or a paper's supplement. Record where it came from.
-- Before composing an SBML model, screen it on its own (`screen(single_process_composite(proc), t_end)`). `scripts/conformance.py` compares an import with libRoadRunner and COPASI during development; the engines are not a dependency and are installed by hand.
+- Before composing an SBML model, screen it on its own (`numerical_check(single_process_composite(proc), t_end)`). `scripts/conformance.py` compares an import with libRoadRunner and COPASI during development; the engines are not a dependency and are installed by hand.
 - Prefer models with a downloadable implementation over ones that exist only as printed equations — but transcribing equations from a paper is in scope, not a fallback.
 - Remember to equilibrate — but check whether the source model envisions it. Read the original literature.
 
@@ -258,16 +260,16 @@ A composite is only as trustworthy as its parts, and the most dangerous failures
 
 1. **Exploding** — unbounded growth / NaN / Inf. Usually *numerical, not biological*: an explicit solver at loose tolerance pumps energy into an oscillator until it diverges ("numerical anti-damping"). A published, curated oscillator that "blows up on its own" is almost always the solver.
 2. **Vanishing** — every state collapses to ~0; the subsystem silently contributes nothing.
-3. **Tolerance-sensitive** — the load-bearing check. Run at a loose and a tight tolerance. **If the trajectory changes materially, the result is solver-dependent and is not yet a result at the loose tolerance.** The action is to integrate at `ScreenReport.rtol_required`, not to discard the model: both runs finished and were finite, so the screen has measured a setting, not a defect. On an oscillator, read it twice — the measure is pointwise `max|y_loose - y_tight|`, so a limit cycle whose period shifts slightly accumulates phase until the two runs are half a period apart and the difference is the full amplitude on an otherwise identical orbit. Compare cycle averages or phase-aligned quantities before calling a cycling model solver-dependent.
-4. **Not at rest** — the published initial condition is a fitted experimental starting point, not a steady state, so the run is mostly relaxation. `ScreenReport.rest_tau` is how long the fastest state takes to change by 100% of itself; below the save interval, the saved trajectory never contains the declared IC. Composition makes it worse — that transient is injected into every process downstream through the coupling edges. Advisory, because a stimulus at t=0 is *supposed* to move the state: the flag tells you to decide whether to equilibrate, not that the model is wrong. Canonical case: DallePezze 2014 reports τ = 13 s on `Mitophagy` against a 14-day horizon, and its IC is provably not a rest state of the model at all.
+3. **Tolerance-sensitive** — the load-bearing check. Run at a loose and a tight tolerance. **If the trajectory changes materially, the result is solver-dependent and is not yet a result at the loose tolerance.** The action is to integrate at `NumericalReport.rtol_required`, not to discard the model: both runs finished and were finite, so the screen has measured a setting, not a defect. On an oscillator, read it twice — the measure is pointwise `max|y_loose - y_tight|`, so a limit cycle whose period shifts slightly accumulates phase until the two runs are half a period apart and the difference is the full amplitude on an otherwise identical orbit. Compare cycle averages or phase-aligned quantities before calling a cycling model solver-dependent.
+4. **Not at rest** — the published initial condition is a fitted experimental starting point, not a steady state, so the run is mostly relaxation. `NumericalReport.rest_tau` is how long the fastest state takes to change by 100% of itself; below the save interval, the saved trajectory never contains the declared IC. Composition makes it worse — that transient is injected into every process downstream through the coupling edges. Advisory, because a stimulus at t=0 is *supposed* to move the state: the flag tells you to decide whether to equilibrate, not that the model is wrong. Canonical case: DallePezze 2014 reports τ = 13 s on `Mitophagy` against a 14-day horizon, and its IC is provably not a rest state of the model at all.
 
 **How to screen — use the tooling, don't eyeball:**
-- `hallsim.diagnostics.screen(composite, t_end)` — one pass/flag `ScreenReport` per continuous member, each screened solo from the composite's start; a lone process goes in through `single_process_composite`; `assert all(r.ok for r in reports)` in a test.
+- `hallsim.diagnostics.numerical_check(composite, t_end)` — one pass/flag `NumericalReport` per continuous member, each screened solo from the composite's start; a lone process goes in through `single_process_composite`; `assert all(r.ok for r in reports)` in a test.
 - `demos/subsystem_diagnostics.py` — the visual version.
 
 **Numerical screening is not scientific review.** A model can pass every check above and still be wrong: parameters invented rather than measured, a citation that does not say what it is cited for, a sign error, units that only appear consistent. Peer review is not a guarantee — assume nothing about an imported model because it was published.
 
-`hallsim.intake.triage_sbml` / `triage_batch` is the cheap gate that runs first — SBML metadata plus one solve, no reviewer. It **rejects** only what will not import, has unsupported constructs, or produced no usable trajectory (`ScreenReport.blocking`, i.e. exploding). Everything else the screen finds is a **flag**: tolerance sensitivity with the tolerance to use, a state that left its domain, a vanishing trajectory, a non-finite gradient, a missing time unit, thin ontology coverage, or an IC that is not a rest state (`rest_residual` = ‖f(y₀)‖/‖y₀‖). Only `verdict.escalate` models are worth a reviewer's time.
+`hallsim.intake.screen_sbml` / `screen_batch` is the cheap gate that runs first — SBML metadata plus one solve, no reviewer. It **rejects** only what will not import, has unsupported constructs, or produced no usable trajectory (`NumericalReport.blocking`, i.e. exploding). Everything else the screen finds is a **flag**: tolerance sensitivity with the tolerance to use, a state that left its domain, a vanishing trajectory, a non-finite gradient, a missing time unit, thin ontology coverage, or an IC that is not a rest state (`rest_residual` = ‖f(y₀)‖/‖y₀‖). Only `verdict.escalate` models are worth a reviewer's time.
 
 Keep the reject list narrow on purpose. A screen finding that describes a run which *succeeded* is information about how to use the model, and folding it into the same boolean as "went to infinity" throws away both the model and the measurement that was just paid for. The tolerance check discarded the oscillators for oscillating until this was split.
 

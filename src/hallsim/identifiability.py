@@ -535,7 +535,7 @@ def choose_fit_set(
     )
 
 
-def screen_fittable(
+def choose_fittable(
     problem,
     candidates=None,
     *,

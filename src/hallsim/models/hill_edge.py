@@ -99,7 +99,7 @@ class HillEdge(Process):
             out = Port(
                 role=PortRole.EVOLVED,
                 default=self.target_default,
-                units="dimensionless",
+                units="",
                 description=self.target_description,
                 ontology=self.target_ontology or {},
                 reads_value=False,
@@ -108,7 +108,7 @@ class HillEdge(Process):
             out = Port(
                 role=PortRole.ASSIGNED,
                 default=self.basal,
-                units="dimensionless",
+                units="",
                 description=self.target_description
                 or "Hill-bridged algebraic signal.",
                 ontology=self.target_ontology or {},
@@ -118,7 +118,7 @@ class HillEdge(Process):
             ports[name] = Port(
                 role=PortRole.INPUT,
                 default=0.0,
-                units="dimensionless",
+                units="",
                 description=d,
                 ontology=o or {},
             )

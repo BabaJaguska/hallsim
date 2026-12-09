@@ -65,7 +65,7 @@ def test_an_array_time_course_clears_every_gate():
         samples=tuple(TITLES),
         n_samples=5,
     )
-    row = dc.screen_dataset(cand, _models(), route="geo")
+    row = dc.gate_dataset(cand, _models(), route="geo")
     assert row["timed_evidence"] == "titles" and row["n_timepoints"] == 3
     # every sample is etoposide-treated, so that is the study, not an arm
     assert row["n_arms"] == 2 and row["perturbations"] == ["RAPAMYCIN"]
@@ -82,7 +82,7 @@ def test_listed_metabolites_pair_directly_and_are_readable():
         accession="MTBLS1",
         factors=("Timepoint", "Treatment:Rapamycin"),
     )
-    row = dc.screen_dataset(cand, _models(), route="ebi")
+    row = dc.gate_dataset(cand, _models(), route="ebi")
     assert row["timed_evidence"] == "factors"
     assert row["perturbations"] == ["Rapamycin"]
     assert row["via"] == "direct" and row["n_models"] == 1
@@ -100,7 +100,7 @@ def test_a_proteome_reads_its_time_course_from_the_text():
         accession="PXD1",
         summary="Lysates at 0, 6 and 24 h after rapamycin",
     )
-    row = dc.screen_dataset(cand, _models(), route="ebi")
+    row = dc.gate_dataset(cand, _models(), route="ebi")
     assert row["timed_evidence"] == "text"
     assert (row["via"], row["n_models"]) == ("complete", 1)
 
@@ -116,7 +116,7 @@ def test_timepoints_named_late_in_an_abstract_still_count():
         accession="PXD2",
         summary=prose + "Cells were harvested 0, 6 and 24 h after rapamycin.",
     )
-    row = dc.screen_dataset(cand, _models(), route="ebi")
+    row = dc.gate_dataset(cand, _models(), route="ebi")
     assert row["timed_evidence"] == "text"
     assert row["raw"]["summary"] == cand.summary
     # Whether PRIDE deposited a quantification file is not in the
@@ -125,7 +125,7 @@ def test_timepoints_named_late_in_an_abstract_still_count():
 
 
 def test_the_earlier_gates_name_their_reason():
-    genotype = dc.screen_dataset(
+    genotype = dc.gate_dataset(
         _cand("geo", Measured("genotype", True), summary="0, 5, 10 min"),
         _models(),
         route="geo",
@@ -134,7 +134,7 @@ def test_the_earlier_gates_name_their_reason():
     assert "genotype" in dc.reason_of(genotype)
     # Two timepoints and two arms is not a time course, but it is a
     # contrast, so it is kept and labelled rather than discarded.
-    short = dc.screen_dataset(
+    short = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -158,7 +158,7 @@ def test_the_earlier_gates_name_their_reason():
     # Kept through matching; it stops at the loader, not at the gate.
     assert short["stage"] == "loadable"
     assert short["perturbed"] and short["control"] == "ctrl"
-    lone = dc.screen_dataset(
+    lone = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -170,7 +170,7 @@ def test_the_earlier_gates_name_their_reason():
     )
     assert lone["stage"] == "contrast"
     assert "nothing to divide by" in dc.reason_of(lone)
-    unmatched = dc.screen_dataset(
+    unmatched = dc.gate_dataset(
         _cand(
             "metabolights",
             Measured("metabolomics", False, ("chebi:1",)),
@@ -228,7 +228,7 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
     rows = [
-        dc.screen_dataset(
+        dc.gate_dataset(
             _cand(
                 "geo",
                 Measured("expression", True),
@@ -240,7 +240,7 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
             _models(),
             route="geo",
         ),
-        dc.screen_dataset(
+        dc.gate_dataset(
             _cand(
                 "metabolights",
                 Measured("metabolomics", False, ("chebi:15422",)),
@@ -250,7 +250,7 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
             _models(),
             route="ebi",
         ),
-        dc.screen_dataset(
+        dc.gate_dataset(
             _cand("bioimages", Measured("imaging"), accession="S-BIAD1"),
             _models(),
             route="bioimages",
@@ -324,7 +324,7 @@ def test_rows_screen_again_from_their_raw_part(tmp_path):
         factors=("Timepoint", "Treatment:Rapamycin"),
         summary="a metabolite time course",
     )
-    row = dc.screen_dataset(cand, _models(), route="ebi")
+    row = dc.gate_dataset(cand, _models(), route="ebi")
     assert dc.candidate_of(row) == cand
     (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
     # a model set without the metabolite: the same row no longer matches
@@ -333,19 +333,19 @@ def test_rows_screen_again_from_their_raw_part(tmp_path):
             "BIOMD9", "", frozenset(), frozenset({"chebi:1"}), frozenset()
         )
     ]
-    assert dc.rescreen(run, other) == 1
+    assert dc.regate(run, other) == 1
     again = json.loads((run / "rows.jsonl").read_text())
     assert again["stage"] == "matched" and again["perturbations"] == [
         "Rapamycin"
     ]
-    assert dc.rescreen(run, _models()) == 1
+    assert dc.regate(run, _models()) == 1
     assert json.loads((run / "rows.jsonl").read_text())["stage"] == "pass"
 
 
 def test_a_panel_is_nameable_even_though_it_is_not_a_proteome():
     """A reporter reads one species, so a chosen panel is as nameable as a
     whole proteome; only the route it matches by differs."""
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("proteomics", False),
@@ -360,7 +360,7 @@ def test_a_panel_is_nameable_even_though_it_is_not_a_proteome():
 
 
 def test_a_binding_assay_reads_a_factor_nearer_than_a_transcript_does():
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("binding", True),
@@ -376,7 +376,7 @@ def test_a_binding_assay_reads_a_factor_nearer_than_a_transcript_does():
 def test_an_arrayexpress_mirror_collapses_onto_its_geo_original(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
-    mirror = dc.screen_dataset(
+    mirror = dc.gate_dataset(
         _cand(
             "biostudies-arrayexpress",
             Measured("expression", True),
@@ -386,7 +386,7 @@ def test_an_arrayexpress_mirror_collapses_onto_its_geo_original(tmp_path):
         _models(),
         route="ebi",
     )
-    original = dc.screen_dataset(
+    original = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -451,7 +451,7 @@ def test_a_perturbation_at_one_timepoint_is_a_contrast():
     """Every reader returns a fold change between two groups, so a
     perturbed arm beside a control is usable even with no time axis. Gating
     on three timepoints discarded nine such deposits for every one kept."""
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -467,7 +467,7 @@ def test_a_perturbation_at_one_timepoint_is_a_contrast():
 
 
 def test_dynamics_is_recorded_beside_the_contrast():
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -483,7 +483,7 @@ def test_dynamics_is_recorded_beside_the_contrast():
 def test_an_arm_per_sample_is_not_a_contrast():
     """Labels that give nearly one arm per sample are parsed tokens, not
     conditions, and an arm holding one sample cannot be contrasted."""
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -562,7 +562,7 @@ def test_a_cross_species_match_is_named_not_hidden():
         n_samples=3,
         organism="Mus musculus",
     )
-    row = dc.screen_dataset(mouse_data, [human], route="geo")
+    row = dc.gate_dataset(mouse_data, [human], route="geo")
     assert row["via"] == "regulon" and row["species"] == "ortholog"
 
     human_data = _cand(
@@ -573,8 +573,7 @@ def test_a_cross_species_match_is_named_not_hidden():
         organism="Homo sapiens",
     )
     assert (
-        dc.screen_dataset(human_data, [human], route="geo")["species"]
-        == "same"
+        dc.gate_dataset(human_data, [human], route="geo")["species"] == "same"
     )
 
 
@@ -588,7 +587,7 @@ def test_a_metabolite_identity_carries_no_species_step():
         frozenset(),
         "Homo sapiens",
     )
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "metabolights",
             Measured("metabolomics", False, ("chebi:15422",)),
@@ -630,7 +629,7 @@ def test_the_same_species_count_is_what_informs_not_the_best_case():
             "Mus musculus",
         ),
     ]
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -648,7 +647,7 @@ def test_the_same_species_count_is_what_informs_not_the_best_case():
 def test_a_course_with_one_sample_per_cell_is_not_replicated():
     """Two timepoints and two arms is four cells; four samples fill them
     with one each, and one sample per cell is no replicate."""
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -665,7 +664,7 @@ def test_a_course_with_one_sample_per_cell_is_not_replicated():
 def test_a_listed_protein_matches_by_accession():
     """A deposit naming UniProt accessions pairs with a model carrying
     them, in one spelling on both sides."""
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "pride",
             Measured("proteomics", False, ("uniprot:P04637",)),
@@ -679,7 +678,7 @@ def test_a_listed_protein_matches_by_accession():
 
 
 def test_imaging_is_measured_but_matches_nothing():
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand("bioimages", Measured("imaging"), summary="0, 5, 10 min"),
         _models(),
         route="bioimages",
@@ -688,10 +687,10 @@ def test_imaging_is_measured_but_matches_nothing():
     assert row["via"] == "none"
 
 
-def test_a_mirror_survives_a_rescreen(tmp_path):
+def test_a_mirror_survives_a_regate(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "osdr",
             Measured("expression", True),
@@ -705,7 +704,7 @@ def test_a_mirror_survives_a_rescreen(tmp_path):
     assert row["mirrors"] == "E-GEOD-12647"
     assert dc.candidate_of(row).mirrors == "E-GEOD-12647"
     (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
-    assert dc.rescreen(run, _models()) == 1
+    assert dc.regate(run, _models()) == 1
     again = json.loads((run / "rows.jsonl").read_text())
     assert again["mirrors"] == "E-GEOD-12647"
     assert original_of("osdr", "OSD-115", "E-GEOD-12647") == (
@@ -744,7 +743,7 @@ def test_rows_from_earlier_gates_are_refused_not_misread():
     old = pd.DataFrame(
         [{"timed": True, "measured": True, "matched": True, "loadable": True}]
     )
-    with pytest.raises(ValueError, match="rescreen"):
+    with pytest.raises(ValueError, match="regate"):
         dc.funnel(old)
 
 
@@ -767,7 +766,7 @@ def test_a_same_species_deposit_outranks_a_richer_foreign_one():
         frozenset({"P04637"}),
         "Mus musculus",
     )
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -781,7 +780,7 @@ def test_a_same_species_deposit_outranks_a_richer_foreign_one():
     assert row["top_models"][0]["model"] == "M1"
     assert row["species"] == "same" and row["n_same_species"] == 1
     # With no mouse deposit at all, the pairing crosses species and says so.
-    alone = dc.screen_dataset(
+    alone = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -795,13 +794,13 @@ def test_a_same_species_deposit_outranks_a_richer_foreign_one():
     assert alone["species"] == "ortholog"
 
 
-def test_a_rescreen_can_settle_an_unchecked_loader(tmp_path, monkeypatch):
+def test_a_regate_can_settle_an_unchecked_loader(tmp_path, monkeypatch):
     """The file list decides the loader for these sources and enumeration
     carries none, so one request per deposit settles it — and the list is
     kept, so it is fetched once."""
     run = tmp_path / "run"
     run.mkdir()
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "pride",
             Measured("proteomics", True),
@@ -821,12 +820,12 @@ def test_a_rescreen_can_settle_an_unchecked_loader(tmp_path, monkeypatch):
         return ("results.mzTab", "run.raw")
 
     monkeypatch.setattr(dc, "study_files", fake)
-    assert dc.rescreen(run, _models(), with_files=True) == 1
+    assert dc.regate(run, _models(), with_files=True) == 1
     again = json.loads((run / "rows.jsonl").read_text())
     assert again["loader"] == "mztab" and again["stage"] == "pass"
     assert again["raw"]["files"] == ["results.mzTab", "run.raw"]
     # Fetched once: the second pass finds the list already in the row.
-    dc.rescreen(run, _models(), with_files=True)
+    dc.regate(run, _models(), with_files=True)
     assert calls == ["PXD1"]
 
 
@@ -837,7 +836,7 @@ def test_file_lists_are_fetched_only_where_a_loader_waits_on_them(
     mirror's original is the row that is kept."""
     run = tmp_path / "run"
     run.mkdir()
-    waiting = dc.screen_dataset(
+    waiting = dc.gate_dataset(
         _cand(
             "pride",
             Measured("proteomics", True),
@@ -847,12 +846,12 @@ def test_file_lists_are_fetched_only_where_a_loader_waits_on_them(
         _models(),
         route="ebi",
     )
-    untimed = dc.screen_dataset(
+    untimed = dc.gate_dataset(
         _cand("pride", Measured("proteomics", True), accession="PXD2"),
         _models(),
         route="ebi",
     )
-    mirror = dc.screen_dataset(
+    mirror = dc.gate_dataset(
         _cand(
             "biostudies-arrayexpress",
             Measured("expression", True),
@@ -862,7 +861,7 @@ def test_file_lists_are_fetched_only_where_a_loader_waits_on_them(
         _models(),
         route="ebi",
     )
-    original = dc.screen_dataset(
+    original = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -887,14 +886,14 @@ def test_file_lists_are_fetched_only_where_a_loader_waits_on_them(
             json.dumps(r) + "\n" for r in (waiting, untimed, mirror, original)
         )
     )
-    dc.rescreen(run, _models(), with_files=True)
+    dc.regate(run, _models(), with_files=True)
     assert asked == ["PXD1"]
     # Without it, the mirror is the only copy there is, and is fetched.
     asked.clear()
     (run / "rows.jsonl").write_text(
         "".join(json.dumps(r) + "\n" for r in (untimed, mirror))
     )
-    dc.rescreen(run, _models(), with_files=True)
+    dc.regate(run, _models(), with_files=True)
     assert asked == ["E-GEOD-5"]
 
 
@@ -906,7 +905,7 @@ def test_a_row_screened_under_an_older_loader_rule_is_still_fetched(
     tokens were taken as names is fetched once the rule says it waits."""
     run = tmp_path / "run"
     run.mkdir()
-    row = dc.screen_dataset(
+    row = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),
@@ -929,7 +928,7 @@ def test_a_row_screened_under_an_older_loader_rule_is_still_fetched(
         return ("GSE9_gene_counts.txt.gz", "GSE9_RAW.tar")
 
     monkeypatch.setattr(dc, "study_files", fake)
-    dc.rescreen(run, _models(), with_files=True)
+    dc.regate(run, _models(), with_files=True)
     again = json.loads((run / "rows.jsonl").read_text())
     assert again["loader"] == "counts-file" and again["stage"] == "pass"
 
@@ -937,7 +936,7 @@ def test_a_row_screened_under_an_older_loader_rule_is_still_fetched(
 # --- a source that states its design, and the rows of one deposit ---------
 
 
-def test_a_stated_design_reaches_the_row_and_survives_a_rescreen():
+def test_a_stated_design_reaches_the_row_and_survives_a_regate():
     stated = Design(
         arms=("condition1",),
         per_arm=(("condition1", (0.0, 2.5, 5.0, 10.0)),),
@@ -950,7 +949,7 @@ def test_a_stated_design_reaches_the_row_and_survives_a_rescreen():
         organism="Homo sapiens",
         stated=stated,
     )
-    row = dc.screen_dataset(cand, _models(), route="petab")
+    row = dc.gate_dataset(cand, _models(), route="petab")
     assert row["timed_evidence"] == "stated"
     assert row["contrast_kind"] == "dynamics" and row["n_timepoints"] == 4
     assert row["measured"] and row["n_models"] >= 1
@@ -990,8 +989,8 @@ def test_the_report_keeps_the_row_of_a_deposit_that_saw_the_most(tmp_path):
         ),
     )
     rows = [
-        dc.screen_dataset(plain, _models(), route="geo"),
-        dc.screen_dataset(curated, _models(), route="gds"),
+        dc.gate_dataset(plain, _models(), route="geo"),
+        dc.gate_dataset(curated, _models(), route="gds"),
     ]
     assert (
         rows[0]["contrast_kind"] == ""
@@ -1036,7 +1035,7 @@ def test_a_targeted_panel_is_nameable():
 def test_a_geo_copy_of_an_encode_experiment_collapses_onto_it(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
-    encode = dc.screen_dataset(
+    encode = dc.gate_dataset(
         _cand(
             "encode",
             Measured("expression", True),
@@ -1049,7 +1048,7 @@ def test_a_geo_copy_of_an_encode_experiment_collapses_onto_it(tmp_path):
         _models(),
         route="encode",
     )
-    geo = dc.screen_dataset(
+    geo = dc.gate_dataset(
         _cand(
             "geo",
             Measured("expression", True),

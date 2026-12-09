@@ -643,7 +643,7 @@ def _expand_citations(seeds, direction, per_seed, graph, repo_limit):
         DIRECTIONS,
         GRAPHS,
         expand,
-        screen_neighbours,
+        inspect_neighbours,
     )
 
     found = expand(
@@ -655,7 +655,7 @@ def _expand_citations(seeds, direction, per_seed, graph, repo_limit):
     click.echo(f"\n=== CITATION EXPANSION of {len(found.seeds)} seed(s) ===")
     for (seed, way, source), n in found.reached.items():
         click.echo(f"  {seed:22s} {way:9s} {source:10s} {n:5d} papers")
-    hits = screen_neighbours(found.neighbours, repo_limit=repo_limit)
+    hits = inspect_neighbours(found.neighbours, repo_limit=repo_limit)
     click.echo(
         f"  {len(found.neighbours)} distinct after dedup and cap; "
         f"{len(hits)} with a code repository, model file or deposit"
@@ -706,19 +706,22 @@ def _echo_neighbour(hit, roles=None):
 @click.option(
     "--sources",
     default=None,
-    help="Comma-separated repositories; default is all of them.",
+    help="Comma-separated repositories. Default: every one but "
+    "biosimulations, whose projects are BioModels deposits hosted again "
+    "or archives with no fetcher.",
 )
 @click.option(
-    "--triage/--no-triage",
+    "--screen/--no-screen",
+    "screen_matches",
     default=False,
-    help="Run the numerical screen on the producers.",
+    help="Screen each match, as `simulate screen` does.",
 )
 @click.option(
     "--repos/--no-repos",
-    default=True,
+    default=False,
     help="Follow the code-availability links of the papers found and say "
     "what each repository holds: importable files, or source that needs "
-    "translating.",
+    "translating. Slow: the forges rate-limit keyless calls.",
 )
 @click.option(
     "--repo-limit",
@@ -734,7 +737,7 @@ def find_models(
     roles,
     limit,
     sources,
-    triage,
+    screen_matches,
     repos,
     repo_limit,
     expand_top,
@@ -758,20 +761,21 @@ def find_models(
 
     `--expand N` takes the first N papers found, and `--seed` any paper by
     hand, one hop through the citation graph; what that reaches is
-    screened the same way and listed with the seed and direction that
+    read the same way and listed with the seed and direction that
     reached it.
 
         supply find-models exercise glucose --species '\bglucose\b' --expand 3
 
-    Every candidate yields a row, including the ones that could not be
-    screened: `qualitative` is an SBML-qual logical model,
+    Every candidate yields a row, including the ones whose roles could
+    not be read: `qualitative` is an SBML-qual logical model,
     `constraint-based` an SBML-fbc one, `no-rate-laws` a drawn pathway map,
-    and none of them is a screened negative.
+    `no-fetcher` a repository nothing here downloads from, and none of
+    them says the species is absent.
     """
     import re
     from collections import Counter
 
-    from hallsim.screens import ROLES, screen_species_roles
+    from hallsim.candidates import ROLES, species_roles
     from hallsim.search.models import search_for_model
 
     src = sources.split(",") if sources else None
@@ -786,7 +790,7 @@ def find_models(
         f"{'y' if len(query) == 1 else 'ies'}"
     )
     wanted = tuple(roles) or ROLES
-    rows = screen_species_roles(cands, pattern, roles=wanted)
+    rows = species_roles(cands, pattern, roles=wanted)
     # A re-hosted deposit is screened under its BioModels accession, so a
     # row can carry that id rather than the candidate's own; two candidates
     # can also resolve to the same deposit.
@@ -855,7 +859,7 @@ def find_models(
         carrying = [paper_candidate(h.paper) for h in hits if h.model_files]
         screened = {
             r.model_id: r
-            for r in screen_species_roles(carrying, pattern, roles=wanted)
+            for r in species_roles(carrying, pattern, roles=wanted)
         }
         for hit in hits:
             r = screened.get(hit.paper.pmcid) if hit.model_files else None
@@ -869,14 +873,14 @@ def find_models(
                 verdict = r.status
             _echo_neighbour(hit, verdict)
 
-    if triage and matches:
-        from hallsim.intake import triage_model
+    if screen_matches and matches:
+        from hallsim.intake import screen_model
 
-        click.echo(f"\n=== TRIAGE of {len(matches)} match(es) ===")
+        click.echo(f"\n=== SCREEN of {len(matches)} match(es) ===")
         for r in matches:
             c = by[r.model_id]
             click.echo(f"\n{c.name[:88]}")
-            click.echo(str(triage_model(r.model_id, c.source)))
+            click.echo(str(screen_model(r.model_id, c.source)))
 
 
 @supply.command("discover")
@@ -1007,8 +1011,8 @@ def discover(
 @click.option("--port", type=int, default=8000, show_default=True)
 def mcp_server(http, port):
     """Serve the search and the intake gate as MCP tools: find_models,
-    find_data, dataset_design, paper_datasets, sources; screen_models (what
-    role a species plays in a deposit), triage_model (import and screen a
+    find_data, dataset_design, paper_datasets, sources; species_roles (what
+    role a species plays in a deposit), screen_model (import and screen a
     hit from any repository), census_models and census_datasets (the
     shipped census tables, offline). Register it in Claude Code with
     `claude mcp add hallsim -- supply mcp`."""
@@ -1059,9 +1063,13 @@ def find_data(query, limit, organism, sources, composite, paper, check):
     measured, and how its samples are arranged as read from their titles:
     arms, a control arm when one is named, timepoints. With --composite the
     list is narrowed to what that composite carries, by ontology. With
-    --paper the paper's own data is listed instead of a search.
+    --paper the paper's own data is listed instead of a search. Each query
+    term is searched separately and the hits are pooled, with --limit
+    applied to each term in each source: quote a phrase to search it whole.
+
+        supply find-data "interferon time course" --limit 8
     """
-    from hallsim.screens import coverage, loader_route
+    from hallsim.candidates import coverage, loader_route
     from hallsim.search.datasets import (
         SOURCES,
         datasets_of,
@@ -1216,10 +1224,10 @@ def reactions(model, species, notes):
         inexact = deposit.inexact_species
         if inexact:
             click.echo(
-                f"  {len(inexact)} annotations above are weaker than identity, "
-                "and the import keeps the term while dropping that "
-                "distinction. A readout joined on one of these measures "
-                "something other than what it reports:"
+                f"  {len(inexact)} annotations above are weaker than identity. "
+                "The import keeps each with its qualifier, and an identity "
+                "join (a derived readout, a merge) leaves them out; a "
+                "handle or a literature lookup still reaches them:"
             )
             for sid, qualifier, term in inexact[:8]:
                 click.echo(f"    {sid} {qualifier} {term}")
@@ -1399,20 +1407,20 @@ def screen(model, t_end, source):
     """Screen one model on its own before it joins a composite.
 
     Imports MODEL — a BioModels id, a path to an SBML, COPASI, CellML or
-    XPPAUT file, or with --source an id in another repository — triages
-    it, and runs the numerical screen: exploding, vanishing,
+    XPPAUT file, or with --source an id in another repository — checks
+    what the file declares, and runs the numerical check: exploding, vanishing,
     tolerance-sensitive, not at rest, non-tunable. Nothing should be
     composed unscreened.
     """
     from pathlib import Path
 
-    from hallsim.intake import triage_model
+    from hallsim.intake import screen_model
 
     if source == "biomodels" and model.isdigit():
         target, name = int(model), f"biomodel_{model}"
     else:
         target, name = model, Path(model).stem
-    verdict = triage_model(target, source, t_end=t_end, name=name)
+    verdict = screen_model(target, source, t_end=t_end, name=name)
     click.echo(str(verdict))
     if verdict.screen is not None:
         click.echo(str(verdict.screen))
@@ -1770,7 +1778,7 @@ def census_data_run(
     click.echo(str(run))
 
 
-@census_data.command("rescreen")
+@census_data.command("regate")
 @click.option(
     "--run-dir", default=None, type=click.Path(exists=True, file_okay=False)
 )
@@ -1805,7 +1813,7 @@ def census_data_run(
     "from sample titles it never shipped (one request per deposit)",
 )
 @click.option("--workers", type=int, default=4, show_default=True)
-def census_data_rescreen(
+def census_data_regate(
     run_dir,
     models_run,
     all_models,
@@ -1814,13 +1822,13 @@ def census_data_rescreen(
     with_design,
     workers,
 ):
-    """Screen every stored row again under the current gates and models;
+    """Judge every stored row again under the current gates and models;
     asks the repositories only for what --files, --factors and --design
     name. Then run `report`."""
     import json
     from pathlib import Path
 
-    from hallsim.dataset_census import load_models, rescreen
+    from hallsim.dataset_census import load_models, regate
     from hallsim.io import outdir
 
     run = Path(run_dir) if run_dir else outdir("census-data") / "latest"
@@ -1828,7 +1836,7 @@ def census_data_rescreen(
         cfg = json.loads((run / "config.json").read_text())
         models_run = cfg["models_run"]
     models = load_models(models_run, usable_only=not all_models)
-    n = rescreen(
+    n = regate(
         run,
         models,
         with_files=with_files,

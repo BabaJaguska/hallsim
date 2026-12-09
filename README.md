@@ -56,7 +56,7 @@ print(result.get("pool/x").shape)
 1. **Find** — `supply find-models <query>` searches the model repositories for a
    deposit that *emits* what you need; `supply find-data <query>` finds a
    time course to calibrate against.
-2. **Screen** — `simulate screen <id-or-path>` triages one model on its own.
+2. **Screen** — `simulate screen <id-or-path>` checks one model on its own.
    Nothing joins a composite unscreened.
 3. **Import** — `process_from_sbml` (SBML, COPASI, CellML) /
    `process_from_xpp`, then `reconciled_to`

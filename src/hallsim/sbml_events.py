@@ -337,6 +337,9 @@ class SBMLEvent(Process):
     # parameter target must start at its published value, not at zero, or the
     # model runs off a different constant until the event first fires.
     _target_defaults: tuple = eqx.field(static=True, default=())
+    #: ``(name, unit)`` for the quantities this event reads or sets whose
+    #: unit the file states, so its ports agree with their owner's.
+    _units: tuple = eqx.field(static=True, default=())
     #: The owner's native time per composite time unit; structure, so two
     #: imports of one file are the same pytree.
     time_scale: float = eqx.field(static=True, default=1.0)
@@ -348,11 +351,12 @@ class SBMLEvent(Process):
         )
 
     def ports_schema(self):
+        units = dict(self._units)
         ports = {
             s: Port(
                 role=PortRole.INPUT,
                 default=0.0,
-                units="dimensionless",
+                units=units.get(s, ""),
                 description=f"reads species {s}",
             )
             for s in self._read_species
@@ -365,7 +369,7 @@ class SBMLEvent(Process):
                 tgt: Port(
                     role=PortRole.INPUT,
                     default=0.0,
-                    units="dimensionless",
+                    units=units.get(tgt, ""),
                     description=f"reads parameter {tgt}",
                 )
                 for tgt in self._param_targets
@@ -383,7 +387,7 @@ class SBMLEvent(Process):
             ports[f"__set_{tgt}"] = Port(
                 role=PortRole.LATCHED,
                 default=None if seed is None else float(seed),
-                units="dimensionless",
+                units=units.get(tgt, ""),
                 description=f"event assignment target {tgt}",
             )
         return ports
@@ -435,6 +439,7 @@ def translate_events(
     consts: dict,
     model_name: str,
     sbml_model=None,
+    units: dict[str, str] | None = None,
 ) -> list[SBMLEvent]:
     """Read the SBML at ``xml_path`` and return one SBMLEvent per event.
 
@@ -518,6 +523,11 @@ def translate_events(
                 _read_species=tuple(sorted(read)),
                 _param_targets=tuple(param_targets),
                 _target_defaults=tuple(defaults),
+                _units=tuple(
+                    (n, units[n])
+                    for n in sorted(read | {t for t, _ in assigns})
+                    if n in (units or {})
+                ),
             )
         )
         log.info(

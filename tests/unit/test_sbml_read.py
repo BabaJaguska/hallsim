@@ -465,8 +465,8 @@ QUALIFIED = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class TestItKeepsTheAnnotationQualifier:
-    """``is`` licenses an identity join; the others do not, and the importer
-    keeps the term while dropping which one it was."""
+    """``is`` licenses an identity join; the others do not, and the port
+    says which one a term came under."""
 
     @pytest.fixture
     def d(self, tmp_path):
@@ -480,6 +480,15 @@ class TestItKeepsTheAnnotationQualifier:
         assert by_id["loose"].annotations == (
             ("isVersionOf", "uniprot", "P04040"),
         )
+
+    def test_the_import_carries_the_qualifier_onto_the_port(self, tmp_path):
+        from hallsim.sbml_import import _species_annotations
+
+        path = tmp_path / "qualified.xml"
+        path.write_text(QUALIFIED)
+        notes = _species_annotations(str(path))
+        assert notes["exact"] == (("is", "chebi", "CHEBI:16240"),)
+        assert notes["loose"] == (("isVersionOf", "uniprot", "P04040"),)
 
     def test_only_the_weaker_ones_are_called_out(self, d):
         assert d.inexact_species == (

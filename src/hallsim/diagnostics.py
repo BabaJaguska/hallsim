@@ -13,9 +13,9 @@ each constituent on its own for three modes:
 - **tolerance-sensitive** — the load-bearing check. If the trajectory changes
   materially between a loose and a tight tolerance, the result is
   solver-dependent and is not yet a result *at the loose tolerance*. The
-  finding names the tolerance to use (``ScreenReport.rtol_required``); it does
+  finding names the tolerance to use (``NumericalReport.rtol_required``); it does
   not condemn the model, and only ``exploding`` gates
-  :attr:`ScreenReport.blocking`.
+  :attr:`NumericalReport.blocking`.
 
   Read it with care on an oscillator. The measure is pointwise
   ``max|y_loose - y_tight|``, so a limit cycle whose period shifts by one part
@@ -28,13 +28,13 @@ Each model runs on its **native clock** over a window in its own time unit — a
 few characteristic times, not the composite's full horizon. Solver steps are
 capped so a pathological model fails fast rather than hanging.
 
-Use :func:`screen` before trusting a composite, or on
+Use :func:`numerical_check` before trusting a composite, or on
 ``single_process_composite(proc)`` for one model;
 ``demos/subsystem_diagnostics.py`` is the visual version.
 
 **Is it the model or is it us?** When an SBML import is flagged, the screen
 re-integrates it with an independent explicit integrator and reports via
-``ScreenReport.framework_suspect``. Bounded there but failing here means the
+``NumericalReport.framework_suspect``. Bounded there but failing here means the
 problem is solver config, atol scale, or timescale grouping — not the model.
 """
 
@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 
 
 @dataclass
-class ScreenReport:
+class NumericalReport:
     """Verdict from screening one process solo.
 
     ``ok`` is True only when every check is clean, and is the strict gate.
@@ -768,7 +768,7 @@ def _tunes(
     return False, False
 
 
-def screen(
+def numerical_check(
     composite: Composite,
     t_end: float | dict[str, float],
     *,
@@ -782,18 +782,18 @@ def screen(
     check_tunability: bool | str = True,
     input_probe: float = 1.0,
     **sched_kwargs,
-) -> list[ScreenReport]:
+) -> list[NumericalReport]:
     """Screen every continuous member of ``composite`` solo, each from the
     composite's start, over ``[0, t_end]`` **native** time units of that
     member — a few of the model's own characteristic times (~30000 for a
     second-scale NF-κB oscillator, ~50 for a day-scale senescence model), on
     its native clock regardless of composite reconciliation.
 
-    One :class:`ScreenReport` per member, in order; ``assert all(r.ok for r
+    One :class:`NumericalReport` per member, in order; ``assert all(r.ok for r
     in reports)`` in a test. ``t_end`` is one window for every member, or
     ``{member: window}`` to screen only those named, since each model needs
     a window matched to its own timescale. A lone process is screened as
-    ``screen(single_process_composite(proc), t_end)``.
+    ``numerical_check(single_process_composite(proc), t_end)``.
 
     A member runs alone but starts where the composite starts it: its paths
     take the composite's values, so an equilibrated or declared start is
@@ -865,7 +865,7 @@ def screen(
             solo = single_process_composite(proc, name)
         except Exception as exc:
             reports.append(
-                ScreenReport(
+                NumericalReport(
                     name=name,
                     exploding=False,
                     vanishing=False,
@@ -899,7 +899,7 @@ def screen(
             else ""
         )
         reports.append(
-            _screen_member(
+            _check_member(
                 solo,
                 name,
                 window,
@@ -911,7 +911,7 @@ def screen(
     return reports
 
 
-def _screen_member(
+def _check_member(
     comp,
     name,
     t_end,
@@ -928,7 +928,7 @@ def _screen_member(
     start_note="",
     terminal_paths=None,
     **sched_kwargs,
-) -> ScreenReport:
+) -> NumericalReport:
     proc = comp.processes[name]
     core = getattr(proc, "_model", None)
     species_start = None
@@ -975,7 +975,7 @@ def _screen_member(
         # A forcing source or a level-mode edge assigns from its inputs and
         # integrates nothing: there is no trajectory of its own to judge,
         # and a verdict on an empty state slice is a crash, not a finding.
-        return ScreenReport(
+        return NumericalReport(
             name=name,
             exploding=False,
             vanishing=False,
@@ -1004,7 +1004,7 @@ def _screen_member(
                 f"; an independent integrator keeps it bounded (max|y|={native[0]:.3g})"
                 " — framework issue, not the model"
             )
-        return ScreenReport(
+        return NumericalReport(
             name=name,
             exploding=True,
             vanishing=False,
@@ -1160,7 +1160,7 @@ def _screen_member(
     )
 
     detail = "; ".join(s for s in (start_note, v.detail) if s)
-    return ScreenReport(
+    return NumericalReport(
         name=name,
         exploding=v.exploding,
         vanishing=v.vanishing,
@@ -1469,7 +1469,7 @@ class SensitivityReport:
         )
 
 
-def screen_sensitivity(
+def handle_sensitivity(
     composite: Composite,
     reporters,
     handles,

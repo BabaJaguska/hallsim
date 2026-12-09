@@ -4,7 +4,7 @@ Stage 0 of the composition benchmark. ``supply find-models`` answers "is there a
 deposit for X"; this answers the prior question — of everything the
 repository holds, how much can hallsim use at all, and what stops the rest.
 It runs the same mechanical gate as ``simulate screen``
-(:func:`hallsim.intake.triage_sbml`) over every SBML deposit in BioModels,
+(:func:`hallsim.intake.screen_sbml`) over every SBML deposit in BioModels,
 curated (``BIOMD…``) and uncurated (``MODEL…``), keeps the deposit's own
 account of itself (paper, authors, what it models) beside the verdict, and
 classifies each failure by the work that would lift it. The curated branch
@@ -442,16 +442,18 @@ def _blank_row(accession: str, t_end: float = DEFAULT_T_END) -> dict:
 
 def species_ids(path) -> list[str]:
     """The deposit's species annotations as ``namespace:id`` curies, the
-    join key a dataset's measured quantities are matched on. Structural
-    vocabularies (SBO) are left out."""
+    join key a dataset's measured quantities are matched on: every entry a
+    species is annotated with, under any qualifier, so a complex is found
+    by each of its components. Structural vocabularies (SBO) are left
+    out."""
     from hallsim.search.datasets import curie
-    from hallsim.sbml_import import _extract_species_ontology
+    from hallsim.sbml_import import _species_annotations
 
     ids = {
-        curie(ns, ident)
-        for ont in _extract_species_ontology(str(path)).values()
-        for ns, ident in ont.items()
-        if ns.lower() != "sbo"
+        curie(a.namespace, a.identifier)
+        for notes in _species_annotations(str(path)).values()
+        for a in notes
+        if a.namespace.lower() != "sbo"
     }
     return sorted(ids)
 
@@ -753,11 +755,11 @@ def census_one(accession: str, t_end: float | None = None) -> dict:
     over — a constant 10.0 in every row is what made a horizon shorter than the
     model's own dynamics invisible.
     """
-    from hallsim.intake import triage_horizon
+    from hallsim.intake import screen_horizon
 
     t0 = time.time()
     if t_end is None:
-        t_end = triage_horizon(accession)
+        t_end = screen_horizon(accession)
     row = _blank_row(accession, t_end)
     try:
         import libsbml
@@ -793,9 +795,9 @@ def census_one(accession: str, t_end: float | None = None) -> dict:
         if kind != "ode":
             return _finish(row, t0)
 
-        from hallsim.intake import triage_sbml
+        from hallsim.intake import screen_sbml
 
-        verdict = triage_sbml(accession, t_end=t_end, name="m")
+        verdict = screen_sbml(accession, t_end=t_end, name="m")
         row["status"] = verdict.status
         row["blockers"] = list(verdict.blockers)
         row["flags"] = list(verdict.flags)
@@ -855,10 +857,10 @@ def _finish(row: dict, t0: float) -> dict:
 def timeout_row(
     accession: str, timeout: float, t_end: float | None = None
 ) -> dict:
-    from hallsim.intake import triage_horizon
+    from hallsim.intake import screen_horizon
 
     row = _blank_row(
-        accession, triage_horizon(accession) if t_end is None else t_end
+        accession, screen_horizon(accession) if t_end is None else t_end
     )
     row["error"] = f"timeout: not screened within {timeout:.0f} s"
     row["seconds"] = timeout

@@ -199,6 +199,51 @@ class TestDerivedReadouts:
         got = derive_readouts(self._composite(), self._dataset("CHEBI:15422"))
         assert "cell/ros" not in {r.path for r in got}
 
+    def _encoded(self):
+        """A protein annotated with the gene that encodes it, which is how
+        a curated deposit often marks its observables."""
+        from hallsim.composite import Composite
+        from hallsim.process import Port, PortRole, Process
+
+        class Cell(Process):
+            def ports_schema(self):
+                return {
+                    "stat1": Port(
+                        role=PortRole.EVOLVED,
+                        default=1.0,
+                        annotations=(("isEncodedBy", "chebi", "CHEBI:15422"),),
+                    )
+                }
+
+            def derivative(self, t, state):
+                return {"stat1": 0.0}
+
+        return Composite(
+            {"cell": Cell()},
+            topology={"cell": {"stat1": "cell/stat1"}},
+            semantic_validation=False,
+        )
+
+    def test_a_weaker_annotation_does_not_join_and_is_reported(self, caplog):
+        from hallsim.gene_reporters import derive_readouts
+
+        with caplog.at_level("WARNING", logger="hallsim.gene_reporters"):
+            got = derive_readouts(
+                self._encoded(), self._dataset("CHEBI:15422")
+            )
+        assert got == []
+        assert "isEncodedBy: cell/stat1" in caplog.text
+
+    def test_an_accepted_weaker_annotation_joins_as_supplied(self):
+        from hallsim.gene_reporters import derive_readouts
+
+        (got,) = derive_readouts(
+            self._encoded(),
+            self._dataset("CHEBI:15422"),
+            accept=("isEncodedBy",),
+        )
+        assert (got.path, got.provenance) == ("cell/stat1", "supplied")
+
     def test_a_dataset_without_identifiers_cannot_be_joined(self):
         from hallsim.gene_reporters import derive_readouts
 

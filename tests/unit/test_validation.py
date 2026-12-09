@@ -724,6 +724,34 @@ class TestSubCompositeFlattening:
         # and the inner starts followed their paths there
         assert set(merged.initial_state()) == {"a/pool/ros"}
 
+    def test_rewire_onto_a_path_that_starts_elsewhere_says_so(self, caplog):
+        def inner(start):
+            return Composite(
+                processes={"prod": ROSProducerMicromolar()},
+                topology={"prod": {"ros": "pool/ros"}},
+                initial={"pool/ros": start},
+                semantic_validation=False,
+            )
+
+        def merged(b_start, **kw):
+            caplog.clear()
+            with caplog.at_level("WARNING", logger="hallsim.composite"):
+                composite = Composite(
+                    processes={"a": inner(1.0), "b": inner(b_start)},
+                    rewire={"b/pool/ros": "a/pool/ros"},
+                    semantic_validation=False,
+                    **kw,
+                )
+            return composite, caplog.text
+
+        composite, text = merged(5.0)
+        assert float(composite.initial_state()["a/pool/ros"]) == 1.0
+        assert "a/pool/ros starts at 1.0; b/pool/ros had 5.0" in text
+        assert "starts at" not in merged(1.0)[1]
+        composite, text = merged(5.0, initial={"a/pool/ros": 5.0})
+        assert float(composite.initial_state()["a/pool/ros"]) == 5.0
+        assert "starts at" not in text
+
     def test_subcomposite_with_incompatible_units_raises_on_merge(self):
         """Inner composites validate fine individually; merging onto one
         canonical path surfaces the unit conflict at merge time."""
@@ -828,26 +856,136 @@ class TestAnalyzeComposability:
         assert report.matches == ()
         assert report.suggested_rewire == {}
 
-    def test_ontology_match_is_high_confidence(self):
+    def test_shared_identifier_is_a_match_and_is_named(self):
         report = analyze_composability(
             eriq=self._ros_with_ontology(),
             dp14=self._ros_with_ontology(),
         )
         assert len(report.matches) == 1
         match = report.matches[0]
-        assert match.method == "ontology_id"
-        assert match.confidence >= 0.9
+        assert (match.namespace, match.identifier) == ("chebi", "CHEBI:26523")
         assert match.path_a == "eriq/pool/ros"
         assert match.path_b == "dp14/pool/ros"
 
-    def test_exact_name_match_when_no_ontology(self):
+    def test_a_shared_name_is_not_a_match(self):
         report = analyze_composability(
             eriq=self._ros_named_only(),
             dp14=self._ros_named_only(),
         )
-        assert len(report.matches) == 1
-        assert report.matches[0].method == "exact_name"
-        assert 0.7 <= report.matches[0].confidence < 0.95
+        assert report.matches == ()
+        assert report.suggested_rewire == {}
+
+    def test_a_complex_holding_the_molecule_is_not_the_molecule(self):
+        class Bound(Process):
+            def ports_schema(self):
+                return {
+                    "ros": Port(
+                        role=PortRole.EVOLVED,
+                        default=0.0,
+                        annotations=(("hasPart", "chebi", "CHEBI:26523"),),
+                    )
+                }
+
+            def derivative(self, t, state):
+                return {"ros": jnp.asarray(0.0)}
+
+        bound = Composite(
+            processes={"prod": Bound()},
+            topology={"prod": {"ros": "pool/ros"}},
+            semantic_validation=False,
+        )
+        report = analyze_composability(
+            eriq=self._ros_with_ontology(), dp14=bound
+        )
+        assert report.matches == ()
+        assert report.suggested_rewire == {}
+        (related,) = report.related
+        assert (related.namespace, related.identifier) == (
+            "chebi",
+            "CHEBI:26523",
+        )
+        assert related.paths_a == (("eriq/pool/ros", "is"),)
+        assert related.paths_b == (("dp14/pool/ros", "hasPart"),)
+        assert report.identified == {"eriq": (1, 1), "dp14": (0, 1)}
+        assert "eriq 1 of 1, dp14 0 of 1" in str(report)
+        assert "dp14/pool/ros (hasPart)" in str(report)
+
+    def test_a_match_the_semantic_check_refuses_is_not_a_rewire(self):
+        """Two ports sharing one identifier and differing in another
+        namespace: listed with the conflict, and left out of the rewire."""
+
+        def sugar(chebi):
+            class Sugar(Process):
+                def ports_schema(self):
+                    return {
+                        "x": Port(
+                            role=PortRole.EVOLVED,
+                            default=0.0,
+                            ontology={
+                                "kegg.compound": "C00085",
+                                "chebi": chebi,
+                            },
+                        )
+                    }
+
+                def derivative(self, t, state):
+                    return {"x": jnp.asarray(0.0)}
+
+            return Composite(
+                processes={"p": Sugar()},
+                topology={"p": {"x": "pool/f6p"}},
+                semantic_validation=False,
+            )
+
+        report = analyze_composability(
+            a=sugar("CHEBI:20935"), b=sugar("CHEBI:16084")
+        )
+        (match,) = report.matches
+        assert match.conflict == ("chebi", "CHEBI:20935", "CHEBI:16084")
+        assert report.suggested_rewire == {}
+        assert "not merged: they differ on chebi" in str(report)
+        agreeing = analyze_composability(
+            a=sugar("CHEBI:20935"), b=sugar("CHEBI:20935")
+        )
+        assert agreeing.suggested_rewire == {"b/pool/f6p": "a/pool/f6p"}
+
+    def test_generic_species_ids_do_not_match_across_models(self):
+        """Exported models all call their species ``species_N``."""
+
+        def exported(n):
+            names = [f"species_{i}" for i in range(n)]
+            return Composite(
+                processes={s: BareProducer() for s in names},
+                topology={s: {"x": f"m/{s}"} for s in names},
+                semantic_validation=False,
+            )
+
+        report = analyze_composability(m=exported(3), other=exported(12))
+        assert report.matches == ()
+        assert report.suggested_rewire == {}
+
+    def test_one_identifier_on_two_paths_is_listed_without_a_rewire(self):
+        """A molecule in two compartments: which pool to merge is not the
+        analyzer's call."""
+        two_pools = Composite(
+            processes={
+                "inside": ROSProducerMicromolar(),
+                "outside": ROSProducerMicromolar(),
+            },
+            topology={
+                "inside": {"ros": "cell/ros"},
+                "outside": {"ros": "medium/ros"},
+            },
+            semantic_validation=False,
+        )
+        report = analyze_composability(
+            eriq=self._ros_with_ontology(), dp14=two_pools
+        )
+        assert {m.path_b for m in report.matches} == {
+            "dp14/cell/ros",
+            "dp14/medium/ros",
+        }
+        assert report.suggested_rewire == {}
 
     def test_suggested_rewire_picks_first_kwarg_as_canonical(self):
         report = analyze_composability(

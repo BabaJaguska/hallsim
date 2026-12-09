@@ -14,6 +14,7 @@ Example
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 import equinox as eqx
@@ -22,7 +23,7 @@ import jax.numpy as jnp
 import sympy
 
 from hallsim.imported import ImportedODEProcess
-from hallsim.process import Port, PortRole, ReactionChannel
+from hallsim.process import Annotation, Port, PortRole, ReactionChannel
 from hallsim.search.models import download_biomodel_main, download_jws_model
 from hallsim.sbml_core import (  # noqa: F401  (re-exported)
     SBMLCore,
@@ -59,25 +60,31 @@ class SBMLProcess(ImportedODEProcess):
     # part of BioModels — gives every species a UUID id and puts the gene
     # symbol in the name, so matching on id alone cannot find IL6.
     _species_labels: tuple = eqx.field(static=True, default=())
-    _species_ontology: tuple[dict[str, str], ...] = eqx.field(
+    _species_annotations: tuple[tuple[Annotation, ...], ...] = eqx.field(
         static=True, default=()
     )
     # An assignment-rule species carries annotations like any other, and a
     # curated deposit's stated observables are exactly these, so they are the
     # ones a readout most needs.
-    _assigned_ontology: tuple[dict[str, str], ...] = eqx.field(
+    _assigned_annotations: tuple[tuple[Annotation, ...], ...] = eqx.field(
         static=True, default=()
     )
+    #: The unit the file states for each species and assigned quantity, as
+    #: a pint expression, ``""`` where it states none; and ``(name, unit)``
+    #: for every quantity that has one, which a promoted port consults.
+    _species_units: tuple[str, ...] = eqx.field(static=True, default=())
+    _assigned_units: tuple[str, ...] = eqx.field(static=True, default=())
+    _units: tuple[tuple[str, str], ...] = eqx.field(static=True, default=())
     # A boundary input is a species too, so it carries annotations the same way
     # — and it is exactly the quantity an experiment sets and a dataset
     # measures, so identity has to survive the move onto a driver's port.
     # Kept for every `_w_names` entry, driven or not: identity belongs to the
     # quantity, not to whichever port happens to be addressing it today.
-    #: Every annotated quantity the file declares, as ``(name, ids)`` pairs —
-    #: one map, so identity survives a quantity moving between vectors or
-    #: gaining a port. The positional tuples above index their own vectors;
-    #: this is what a promotion consults.
-    _ontology: tuple[tuple[str, dict[str, str]], ...] = eqx.field(
+    #: Every annotated quantity the file declares, as ``(name, annotations)``
+    #: pairs — one map, so what the file says of a quantity survives it
+    #: moving between vectors or gaining a port. The positional tuples above
+    #: index their own vectors; this is what a promotion consults.
+    _annotations: tuple[tuple[str, tuple[Annotation, ...]], ...] = eqx.field(
         static=True, default=()
     )
     # Boundary-input initial values as plain floats, like ``_assigned_y0``:
@@ -545,25 +552,32 @@ class SBMLProcess(ImportedODEProcess):
         )(ts)
         return float(jnp.trapezoid(native, ts))
 
-    def identity_of(self, name: str) -> dict:
-        """Ontology ids the SBML attaches to ``name``, whatever vector it is
-        in now — so promoting a species to a parameter, or a parameter to a
-        port, does not drop its identifier."""
-        return dict(dict(self._ontology).get(name) or {})
+    def annotations_of(self, name: str) -> tuple[Annotation, ...]:
+        """What the SBML says of ``name``, qualifiers included, whatever
+        vector it is in now — so promoting a species to a parameter, or a
+        parameter to a port, does not drop it."""
+        return dict(self._annotations).get(name, ())
+
+    def units_of(self, name: str) -> str:
+        """The unit the SBML states for ``name``, ``""`` where it states
+        none: a quantity the file left without a unit is unspecified, which
+        is not the same claim as a pure number."""
+        return dict(self._units).get(name, "")
 
     def ports_schema(self):
         schema = {
             name: Port(
                 role=PortRole.EVOLVED,
                 default=float(y0),
-                units="dimensionless",
+                units=units,
                 description=f"SBML species: {name}",
-                ontology=dict(ont) if ont else {},
+                annotations=notes,
             )
-            for name, y0, ont in zip(
+            for name, y0, notes, units in zip(
                 self._species_names,
                 self._species_y0,
-                self._species_ontology or ({},) * len(self._species_names),
+                self._species_annotations or ((),) * len(self._species_names),
+                self._species_units or ("",) * len(self._species_names),
             )
         }
         # A species handed over to another model's pool keeps its name and
@@ -575,7 +589,7 @@ class SBMLProcess(ImportedODEProcess):
                 default=owned.default,
                 units=owned.units,
                 description=f"SBML species {name}, read from an external pool",
-                ontology=owned.ontology,
+                annotations=owned.annotations,
             )
         # An assignment rule determines its target outright, so ASSIGNED
         # replaces the EVOLVED port when the species is in `y` as well.
@@ -584,15 +598,16 @@ class SBMLProcess(ImportedODEProcess):
                 name: Port(
                     role=PortRole.ASSIGNED,
                     default=y0,
-                    units="dimensionless",
+                    units=units,
                     description=f"SBML assignment rule: {name}",
-                    ontology=dict(ont) if ont else {},
+                    annotations=notes,
                 )
-                for name, y0, ont in zip(
+                for name, y0, notes, units in zip(
                     self._assigned_names,
                     self._assigned_y0,
-                    self._assigned_ontology
-                    or ({},) * len(self._assigned_names),
+                    self._assigned_annotations
+                    or ((),) * len(self._assigned_names),
+                    self._assigned_units or ("",) * len(self._assigned_names),
                 )
             }
         )
@@ -604,9 +619,9 @@ class SBMLProcess(ImportedODEProcess):
                 port: Port(
                     role=PortRole.INPUT,
                     default=w_start.get(name, 0.0),
-                    units="dimensionless",
+                    units=self.units_of(name),
                     description=f"drives boundary input {name!r}",
-                    ontology=self.identity_of(name),
+                    annotations=self.annotations_of(name),
                 )
                 for name, port in self._input_drivers
             }
@@ -792,47 +807,124 @@ def _species_labels(deposit) -> dict[str, str]:
     return {s.id: s.name for s in deposit.species}
 
 
-def _extract_species_ontology(
+def _species_annotations(
     xml_path: str, sbml_model=None
-) -> dict[str, dict[str, str]]:
-    """Pull MIRIAM identifier URIs from each species' annotation block.
+) -> dict[str, tuple[Annotation, ...]]:
+    """Every MIRIAM annotation on each species, qualifier included, as
+    ``{species_id: (Annotation, ...)}`` for :class:`hallsim.process.Port`.
 
-    SBML curators annotate species with controlled-vocabulary URIs that
-    point to entries in registries like UniProt, ChEBI, GO, SBO, and
-    Reactome — the canonical form is
-    ``http(s)://identifiers.org/<namespace>/<id>``. This function reads
-    every species' CVTerm resources, parses the URIs, and returns a
-    ``{species_id: {namespace: id}}`` mapping suitable for populating
-    :attr:`hallsim.process.Port.ontology`. The first URI seen per
-    namespace wins when a species has multiple resources in the same
-    collection.
-
-    Species without parseable annotations get an empty dict. Returns an
-    empty mapping if libsbml cannot parse the file.
+    A species carries as many as its curator wrote: a complex lists each
+    component under ``hasPart``, a pooled species each member under
+    ``hasVersion``. Nothing is chosen between them here; a reader that
+    wants identity takes the ``is`` ones. A species with none gets ``()``,
+    and a file libsbml cannot parse gives ``{}``.
     """
-    import re
-
-    pattern = re.compile(r"https?://identifiers\.org/([^/]+)/(.+)$")
+    from hallsim.sbml_read import _annotations
 
     model = sbml_model if sbml_model is not None else _sbml_model(xml_path)
     if model is None:
         return {}
+    return {
+        sp.getId(): tuple(Annotation(*term) for term in _annotations(sp))
+        for sp in (model.getSpecies(i) for i in range(model.getNumSpecies()))
+    }
 
-    result: dict[str, dict[str, str]] = {}
-    for i in range(model.getNumSpecies()):
-        sp = model.getSpecies(i)
-        sp_id = sp.getId()
-        ontology: dict[str, str] = {}
-        for j in range(sp.getNumCVTerms()):
-            cv = sp.getCVTerm(j)
-            for k in range(cv.getNumResources()):
-                uri = cv.getResourceURI(k)
-                match = pattern.match(uri)
-                if match:
-                    namespace, identifier = match.group(1), match.group(2)
-                    ontology.setdefault(namespace, identifier)
-        result[sp_id] = ontology
-    return result
+
+#: SBML unit kinds pint names otherwise. An ``item`` is one molecule, which
+#: pint converts to moles by Avogadro's number.
+_PINT_KIND = {"item": "particle", "litre": "liter", "metre": "meter"}
+
+
+def _pint_units(definition) -> str:
+    """A libsbml ``UnitDefinition`` as a unit expression pint parses, or
+    ``""`` where it holds a kind pint has no name for."""
+    import libsbml
+
+    from hallsim.units import UREG
+
+    if definition is None or definition.getNumUnits() == 0:
+        return ""
+    quantity = UREG.Quantity(1.0)
+    for i in range(definition.getNumUnits()):
+        unit = definition.getUnit(i)
+        kind = libsbml.UnitKind_toString(unit.getKind())
+        factor = unit.getMultiplier() * 10.0 ** unit.getScale()
+        try:
+            base = UREG.Quantity(factor, _PINT_KIND.get(kind, kind))
+        except Exception:
+            return ""
+        # A power of ten folds into the prefix, so 1e-3 mole reads millimole.
+        quantity = quantity * base.to_compact() ** unit.getExponentAsDouble()
+    magnitude = float(quantity.magnitude)
+    if math.isclose(magnitude, 1.0, rel_tol=1e-9):
+        return str(quantity.units)
+    return f"{magnitude!r} * {quantity.units}"
+
+
+def _stated_units(xml_path: str, sbml_model=None) -> dict[str, str]:
+    """``{id: unit}`` for every species, parameter and compartment whose
+    unit the file states, as a pint expression.
+
+    A species' unit is that of the value its id stands for in the rate
+    laws: an amount where it ``hasOnlySubstanceUnits``, a concentration
+    otherwise. It is taken only where the substance unit is stated, on
+    the species or for the model, as the time unit is: SBML Level 2 falls
+    back on moles when a file says nothing, and a model written in
+    molecule counts that never said so would come out in moles. A
+    concentration also needs the compartment's unit, which Level 2 fixes
+    as litres and Level 3 leaves to the file.
+    """
+    model = sbml_model if sbml_model is not None else _sbml_model(xml_path)
+    if model is None:
+        return {}
+    level3 = model.getLevel() >= 3
+    substance_stated = (
+        model.isSetSubstanceUnits()
+        if level3
+        else model.getUnitDefinition("substance") is not None
+    )
+    size_of_model = {
+        3.0: model.isSetVolumeUnits,
+        2.0: model.isSetAreaUnits,
+        1.0: model.isSetLengthUnits,
+    }
+
+    def size_stated(species) -> bool:
+        if species.getHasOnlySubstanceUnits() or not level3:
+            return True
+        compartment = model.getCompartment(species.getCompartment())
+        if compartment is None:
+            return False
+        return (
+            compartment.isSetUnits()
+            or size_of_model.get(
+                compartment.getSpatialDimensionsAsDouble(), bool
+            )()
+        )
+
+    stated = [
+        s
+        for s in (model.getSpecies(i) for i in range(model.getNumSpecies()))
+        if (s.isSetSubstanceUnits() or substance_stated) and size_stated(s)
+    ]
+    stated += [
+        p
+        for p in (
+            model.getParameter(i) for i in range(model.getNumParameters())
+        )
+        if p.isSetUnits()
+    ]
+    stated += [
+        c
+        for c in (
+            model.getCompartment(i) for i in range(model.getNumCompartments())
+        )
+        if c.isSetUnits()
+    ]
+    units = {
+        e.getId(): _pint_units(e.getDerivedUnitDefinition()) for e in stated
+    }
+    return {name: unit for name, unit in units.items() if unit}
 
 
 def _extract_reaction_channels(
@@ -1367,10 +1459,8 @@ def process_from_sbml(
     species_names = _ordered_species(model)
     log.info(f"Loaded {len(species_names)} species: {species_names}")
 
-    # MIRIAM annotations on each species → Port.ontology, so the
-    # composability analyzer can detect shared biology across imported
-    # SBML models by their identifiers.org references.
-    ontology_map = _extract_species_ontology(xml_path, sbml)
+    annotation_map = _species_annotations(xml_path, sbml)
+    unit_map = _stated_units(xml_path, sbml)
     coupling_meta = _extract_coupling_metadata(xml_path, sbml)
     compartment_names = (
         frozenset(c.id for c in deposit.compartments)
@@ -1378,7 +1468,9 @@ def process_from_sbml(
         else frozenset()
     )
     reaction_channels = _extract_reaction_channels(xml_path, model, sbml)
-    species_ontology = tuple(ontology_map.get(s, {}) for s in species_names)
+    species_annotations = tuple(
+        annotation_map.get(s, ()) for s in species_names
+    )
     _species_label_map = (
         _species_labels(deposit) if deposit is not None else {}
     )
@@ -1423,7 +1515,9 @@ def process_from_sbml(
     # hallsim.sbml_events.expand_events(proc).
     from hallsim.sbml_events import translate_events
 
-    events = translate_events(xml_path, species_names, params_dict, name, sbml)
+    events = translate_events(
+        xml_path, species_names, params_dict, name, sbml, units=unit_map
+    )
     # Through __init__, never object.__new__ + setattr: JAX rebuilds this pytree
     # at every jit/partition boundary, and a field-by-field instance does not
     # match what tree_unflatten produces — its structure shifts on the
@@ -1434,7 +1528,10 @@ def process_from_sbml(
         _species_labels=tuple(
             (sid, _species_label_map.get(sid, "")) for sid in species_names
         ),
-        _species_ontology=species_ontology,
+        _species_annotations=species_annotations,
+        _species_units=tuple(unit_map.get(s, "") for s in species_names),
+        _assigned_units=tuple(unit_map.get(n, "") for n in assigned_names),
+        _units=tuple(unit_map.items()),
         _coupling_meta=coupling_meta,
         _reaction_channels=reaction_channels,
         native_time_seconds=native_time_seconds,
@@ -1456,11 +1553,11 @@ def process_from_sbml(
         _assigned_names=assigned_names,
         _assigned_indexes=assigned_indexes,
         _assigned_y0=tuple(float(w0[i]) for i in assigned_indexes),
-        _assigned_ontology=tuple(
-            ontology_map.get(n, {}) for n in assigned_names
+        _assigned_annotations=tuple(
+            annotation_map.get(n, ()) for n in assigned_names
         ),
-        _ontology=tuple(
-            (n, dict(ids)) for n, ids in ontology_map.items() if ids
+        _annotations=tuple(
+            (n, notes) for n, notes in annotation_map.items() if notes
         ),
         _w_y0=tuple(float(w0[i]) for i in w_index_tuple),
         _frozen_indices=frozen_indices,

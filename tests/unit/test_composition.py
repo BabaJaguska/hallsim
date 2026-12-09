@@ -1468,3 +1468,20 @@ def test_grouping_fields_are_structure_not_pytree_leaves():
         semantic_validation=False,
     )
     assert ["d"] in [list(g) for g in comp.auto_groups().values()]
+
+
+def test_a_port_keeps_every_annotation_and_reads_identity_from_is():
+    """A complex lists each component under ``hasPart``; none of them is
+    what the complex *is*, and none is dropped."""
+    port = Port(
+        annotations=(
+            ("is", "chebi", "CHEBI:1"),
+            ("hasPart", "uniprot", "P1"),
+            ("hasPart", "uniprot", "P2"),
+        )
+    )
+    assert port.ontology == {"chebi": "CHEBI:1"}
+    assert [a[2] for a in port.annotations] == ["CHEBI:1", "P1", "P2"]
+    assert Port(ontology={"go": "GO:1"}).annotations == (("is", "go", "GO:1"),)
+    with pytest.raises(ValueError, match="not both"):
+        Port(ontology={"go": "GO:1"}, annotations=(("is", "go", "GO:1"),))

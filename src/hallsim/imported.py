@@ -174,21 +174,28 @@ class ImportedODEProcess(Process):
             d.input_port: Port(
                 role=PortRole.INPUT,
                 default=deposited(d.param_name),
-                units="dimensionless",
+                units=self.units_of(d.param_name),
                 description=f"drives {self._param_label} {d.param_name!r}",
-                ontology=self.identity_of(d.param_name),
+                annotations=self.annotations_of(d.param_name),
             )
             for d in self._param_drivers
         }
 
-    def identity_of(self, name: str) -> dict:
-        """Ontology ids the source file attaches to ``name``, or ``{}``.
+    def units_of(self, name: str) -> str:
+        """The unit the source file states for ``name``, as a pint
+        expression, or ``""`` where it states none. Formats that read
+        units override this."""
+        return ""
 
-        Identity belongs to the quantity, not to whichever vector or port is
-        addressing it today, so a promotion has something to carry. Formats
-        that read annotations override this.
+    def annotations_of(self, name: str) -> tuple:
+        """What the source file says of ``name``, as
+        :class:`~hallsim.process.Annotation` entries, or ``()``.
+
+        An annotation belongs to the quantity, not to whichever vector or
+        port is addressing it today, so a promotion has something to carry.
+        Formats that read annotations override this.
         """
-        return {}
+        return ()
 
     def _driven_param_values(self, state) -> dict:
         """``{param_name: value}`` per live driver, which each format's

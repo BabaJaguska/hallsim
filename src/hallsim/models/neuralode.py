@@ -654,6 +654,16 @@ def _probe_dim(rhs, ts) -> int:
     raise ValueError("could not infer state dimension from rhs")
 
 
+def _trajectories(ys, us):
+    """``ys`` as ``(n_traj, n_t, n_fields)`` and ``us`` as ``(n_traj,
+    n_inputs)``, a single trajectory gaining its leading axis."""
+    ys = jnp.asarray(ys)
+    if ys.ndim == 2:
+        ys = ys[None]
+        us = None if us is None else jnp.asarray(us)[None]
+    return ys, us
+
+
 def _dataset_arrays(ts, ys, us, n_inputs):
     """Flatten trajectories to (states, inputs, central-difference slopes)."""
     ys = jnp.asarray(ys)
@@ -778,9 +788,14 @@ def fit_neuralode_derivative(
     in the loop, so it is robust for stiff / oscillatory dynamics; the solver
     reappears when the returned block is integrated. Returns the best
     iterate, scored on one fixed draw. Verify by integrating afterward.
+
+    ``ys`` is ``(n_traj, n_t, n_fields)`` on the shared grid ``ts``, with
+    ``us`` as ``(n_traj, n_inputs)``; one trajectory may be given as
+    ``(n_t, n_fields)``.
     """
     from hallsim.calibration import Collocation, Condition
 
+    ys, us = _trajectories(ys, us)
     block, fld, inp, paths, in_paths, full, _ = _prepared(
         ts, ys, us, fields, input_fields, width, depth, seed, init
     )
@@ -848,7 +863,9 @@ def fit_neuralode_shooting(
     window and, through the boundary sample it shares with the next, to that
     window's start; the block is the problem's one fittable, and
     ``batch_size`` trajectories, drawn afresh each step, run in one batched
-    solve.
+    solve. ``ys`` is ``(n_traj, n_t, n_fields)`` on the shared grid ``ts``,
+    with ``us`` as ``(n_traj, n_inputs)``; one trajectory may be given as
+    ``(n_t, n_fields)``.
 
     Plain single shooting over many periods of an oscillator collapses the
     learned trajectory to a fixed point: a small period error drifts the
@@ -888,6 +905,7 @@ def fit_neuralode_shooting(
         shooting_conditions,
     )
 
+    ys, us = _trajectories(ys, us)
     block, fld, inp, paths, in_paths, full, us_arr = _prepared(
         ts, ys, us, fields, input_fields, width, depth, seed, init
     )

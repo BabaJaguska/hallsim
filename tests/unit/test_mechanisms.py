@@ -118,16 +118,35 @@ def test_model_symbols_come_from_uniprot_annotations(monkeypatch):
                     ontology={"UniProt": "Q02750"},
                 ),
                 "bare": Port(role=PortRole.EVOLVED, default=0.0),
+                # a complex names each of its components
+                "dimer": Port(
+                    role=PortRole.EVOLVED,
+                    default=0.0,
+                    annotations=(
+                        ("hasPart", "uniprot", "P00533"),
+                        ("hasPart", "uniprot", "P04626"),
+                    ),
+                ),
             }
 
         def derivative(self, t, state):
-            return {"erk": 0.0, "mek": 0.0, "bare": 0.0}
+            return {"erk": 0.0, "mek": 0.0, "bare": 0.0, "dimer": 0.0}
 
     from hallsim import reporter_wiring
 
-    names = {"P28482": ("MAPK1", None), "Q02750": ("MAP2K1", None)}
+    names = {
+        "P28482": ("MAPK1", None),
+        "Q02750": ("MAP2K1", None),
+        "P00533": ("EGFR", None),
+        "P04626": ("ERBB2", None),
+    }
     monkeypatch.setattr(reporter_wiring, "_human_symbol", lambda a: names[a])
-    assert mech.model_symbols(Annotated()) == ["MAPK1", "MAP2K1"]
+    assert mech.model_symbols(Annotated()) == [
+        "MAPK1",
+        "MAP2K1",
+        "EGFR",
+        "ERBB2",
+    ]
 
 
 def test_a_family_statement_counts_as_among_when_a_member_is_inside(

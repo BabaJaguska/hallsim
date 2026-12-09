@@ -1,5 +1,5 @@
 """The tools that open a search hit, for an agent: what role a species plays
-in a deposit, the intake triage, and the shipped census tables.
+in a deposit, the intake screen, and the shipped census tables.
 
 :func:`framework_tools` registers them on a server from
 :func:`hallsim.search.server.build_server`, which stays free of the
@@ -17,7 +17,7 @@ def _number(x) -> float | None:
 
 
 def verdict_record(verdict) -> dict:
-    """A triage verdict as a dictionary, the numerical screen as its text."""
+    """A screen verdict as a dictionary, its numerical part as text."""
     return {
         "name": verdict.name,
         "status": verdict.status,
@@ -34,15 +34,16 @@ def verdict_record(verdict) -> dict:
 
 
 def framework_tools(mcp):
-    """Register ``screen_models``, ``triage_model``, ``census_models`` and
-    ``census_datasets`` on ``mcp`` and return it."""
+    """Register ``species_roles``, ``screen_model``, ``census_models`` and
+    ``census_datasets`` on ``mcp`` and return it. The names follow the
+    workflow's stages: ``screen_model`` is what ``simulate screen`` runs."""
     from hallsim.census_snapshots import (
         find_shipped_datasets,
         find_shipped_models,
     )
 
     @mcp.tool
-    def screen_models(
+    def species_roles(
         model_ids: list[str], pattern: str, roles: list[str] | None = None
     ) -> list[dict]:
         """What role each species matching ``pattern`` (a regex against
@@ -54,23 +55,24 @@ def framework_tools(mcp):
         composite; the producer is an edge to attach."""
         from dataclasses import asdict
 
-        from hallsim.screens import ROLES, screen_species_roles
+        from hallsim import candidates
 
         return [
             asdict(r)
-            for r in screen_species_roles(
-                model_ids, pattern, roles=tuple(roles or ROLES)
+            for r in candidates.species_roles(
+                model_ids, pattern, roles=tuple(roles or candidates.ROLES)
             )
         ]
 
     @mcp.tool
-    def triage_model(
+    def screen_model(
         model_id: str,
         source: str = "biomodels",
         t_end: float | None = None,
         produces: str | None = None,
     ) -> dict:
-        """Import one deposit and run the intake gate on it, from any
+        """Screen one deposit on its own before it joins a composite:
+        import it and run the intake gate on it, from any
         repository find_models lists: ``source`` is the hit's source
         (biomodels, jws, modeldb, physiome, biosimulations, europepmc) and
         ``model_id`` its id. ``status`` is ``pass``; ``flag`` (it runs, and
@@ -84,7 +86,7 @@ def framework_tools(mcp):
         from hallsim import intake
 
         return verdict_record(
-            intake.triage_model(
+            intake.screen_model(
                 model_id, source, t_end=t_end, produces=produces
             )
         )

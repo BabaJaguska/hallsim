@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import enum
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 import networkx as nx
 import pint
 
-from hallsim.process import Port, PortRole, Process
+from hallsim.process import IDENTITY, Port, PortRole, Process
 from hallsim.store import as_paths, read_write_paths, validate_topology
 
 log = logging.getLogger(__name__)
@@ -183,10 +184,18 @@ class UnitChecker:
             for entry in writers:
                 unit_str = entry.port.units.strip()
                 if not unit_str:
-                    unspecified.append(entry)
+                    # A pure source injects a flux into a path it never
+                    # reads: a coupling edge, whose unit is the path's.
+                    if not _inherits_identity(entry.port):
+                        unspecified.append(entry)
                     continue
                 try:
-                    parsed.append((entry, _UREG.parse_expression(unit_str)))
+                    parsed.append(
+                        (
+                            entry,
+                            _UREG.Quantity(_UREG.parse_expression(unit_str)),
+                        )
+                    )
                 except (
                     pint.UndefinedUnitError,
                     pint.errors.UndefinedUnitError,
@@ -227,9 +236,9 @@ class UnitChecker:
                                 f"{e2.proc_name}.{e2.port_name}={u2.units}",
                             )
                         )
-                    elif u1.units != u2.units:
+                    elif u1 != u2:
                         try:
-                            factor = u1.to(u2).magnitude
+                            factor = (u1 / u2).to("").magnitude
                         except Exception:
                             factor = "?"
                         results.append(
@@ -981,20 +990,42 @@ class CompositeValidator:
 
 @dataclass(frozen=True)
 class OverlapMatch:
-    """One candidate biological overlap between two composites.
+    """Two store paths, one in each composite, whose ports carry the same
+    ontology identifier.
 
     ``path_a`` and ``path_b`` are the *flat* store paths each variable
     would occupy after merging — i.e., already prefixed with each
-    composite's kwarg name. ``confidence`` reports how strongly the
-    match is supported (``ontology_id`` > ``exact_name`` > ``name_fuzzy``).
+    composite's kwarg name. ``namespace`` and ``identifier`` are the
+    annotation the two ports share. ``conflict`` is ``(namespace, id_a,
+    id_b)`` where the two also carry different entries of one namespace:
+    merging them is refused at construction, so the pair is listed and
+    never in the suggested rewire.
     """
 
     composite_a: str
     path_a: str
     composite_b: str
     path_b: str
-    confidence: float
-    method: str  # "ontology_id" | "exact_name" | "name_fuzzy"
+    namespace: str
+    identifier: str
+    conflict: tuple[str, str, str] | None = None
+
+
+@dataclass(frozen=True)
+class RelatedIdentifier:
+    """One identifier two composites both carry, where at least one side
+    is not annotated as *being* it.
+
+    ``paths_a`` and ``paths_b`` are ``(flat path, qualifier)`` for every
+    path carrying the identifier, so the relation on each side is stated.
+    """
+
+    namespace: str
+    identifier: str
+    composite_a: str
+    paths_a: tuple[tuple[str, str], ...]
+    composite_b: str
+    paths_b: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -1004,101 +1035,129 @@ class ComposabilityReport:
     ``suggested_rewire`` is ready to pass directly to ``Composite(...)``'s
     ``rewire`` kwarg. The convention is: the first composite (by kwarg
     order) wins as canonical; non-canonical paths get remapped onto it.
-    Override freely — the report is advisory.
+    Only a one-to-one match is in it: where one identifier sits on several
+    paths of a composite (a molecule in two compartments), which of them
+    to merge is the caller's decision, and the matches are listed without
+    a rewire. A match whose ports disagree in another namespace is listed
+    with its ``conflict`` and left out too, so every suggested rewire
+    passes the semantic check. Override freely — the report is advisory.
+
+    ``related`` lists the identifiers two composites share under a weaker
+    relation on either side (a version of the entry, a complex holding it,
+    the gene encoding it). They say the two models are about the same
+    biology and never that two paths are one pool, so none of them is in
+    ``suggested_rewire``. ``identified`` is ``{composite: (paths annotated
+    as being an entry, paths)}``: a composite with none cannot match.
     """
 
     matches: tuple[OverlapMatch, ...]
     suggested_rewire: dict[str, str]
+    related: tuple[RelatedIdentifier, ...] = ()
+    identified: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def __str__(self) -> str:
-        if not self.matches:
-            return "No overlaps detected across composites."
-        lines = [
-            f"Composability: {len(self.matches)} overlap(s) detected.",
-            f"  {'method':<14} {'conf':>5}  source  →  target",
-        ]
-        for m in sorted(self.matches, key=lambda x: (-x.confidence, x.path_a)):
+        lines = []
+        if self.matches:
+            lines += [
+                f"Composability: {len(self.matches)} shared identifier(s).",
+                f"  {'identifier':<28}  source  →  target",
+            ]
+            for m in sorted(self.matches, key=lambda x: (x.path_a, x.path_b)):
+                lines.append(
+                    f"  {m.namespace + ':' + m.identifier:<28}  "
+                    f"{m.path_a!r:<32} →  {m.path_b!r}"
+                )
+                if m.conflict:
+                    ns, id_a, id_b = m.conflict
+                    lines.append(
+                        f"  {'':<28}  not merged: they differ on {ns} "
+                        f"({id_a} against {id_b})"
+                    )
+        else:
+            coverage = ", ".join(
+                f"{name} {n} of {total}"
+                for name, (n, total) in self.identified.items()
+            )
             lines.append(
-                f"  {m.method:<14} {m.confidence:>5.2f}  "
-                f"{m.path_a!r:<32} →  {m.path_b!r}"
+                "No store paths annotated as the same entity across composites"
+                + (
+                    f" (paths with an `is` annotation: {coverage})."
+                    if coverage
+                    else "."
+                )
             )
         if self.suggested_rewire:
             lines.append("")
             lines.append("Suggested rewire:")
             for k, v in self.suggested_rewire.items():
                 lines.append(f"  {k!r:<32} →  {v!r}")
+        if self.related:
+            lines.append("")
+            lines.append(
+                f"Related, not the same entity: {len(self.related)} "
+                "identifier(s) shared under another qualifier."
+            )
+            for r in self.related:
+                lines.append(
+                    f"  {r.namespace + ':' + r.identifier:<28}  "
+                    f"{r.composite_a}: {_qualified(r.paths_a)}  |  "
+                    f"{r.composite_b}: {_qualified(r.paths_b)}"
+                )
         return "\n".join(lines)
 
 
-@dataclass
-class _OverlapEntry:
-    """One port universe entry — what a path would look like after merging."""
-
-    composite: str
-    flat_path: str
-    naked: str  # flat_path with the composite's outer prefix removed
-    last_segment: str
-    ontology: dict[str, str]
+def _qualified(paths: tuple[tuple[str, str], ...]) -> str:
+    return ", ".join(f"{path} ({qualifier})" for path, qualifier in paths)
 
 
-def _match_score(a: _OverlapEntry, b: _OverlapEntry) -> tuple[float, str]:
-    """Return ``(confidence, method)`` for two port entries, or
-    ``(0.0, "")`` if no plausible overlap.
+def _paths_by_identifier(name: str, composite) -> tuple[
+    dict[tuple[str, str], list[tuple[str, str]]],
+    dict[str, dict[str, str]],
+    tuple[int, int],
+]:
+    """``{(namespace, identifier): [(flat path, qualifier)]}`` over every
+    annotation on a composite's store paths, ``{flat path: identity}`` as
+    the semantic check reads it, and ``(paths annotated as being an entry,
+    paths)``.
 
-    Priority: ontology ID match > exact naked-name match > substring
-    match on the last path segment. Substring rule requires the shorter
-    string to be at least 4 characters to avoid spurious matches on
-    short biological identifiers like ``Akt`` vs ``Akr1``.
-    """
-    if a.ontology and b.ontology:
-        for k, v in a.ontology.items():
-            if v and b.ontology.get(k) == v:
-                return (0.95, "ontology_id")
-    if a.naked and a.naked == b.naked:
-        return (0.75, "exact_name")
-    la, lb = a.last_segment.lower(), b.last_segment.lower()
-    if la and lb and la != lb:
-        shorter, longer = (la, lb) if len(la) <= len(lb) else (lb, la)
-        if len(shorter) >= 4 and shorter in longer:
-            return (0.4, "name_fuzzy")
-    return (0.0, "")
-
-
-def _build_overlap_universe(name: str, composite) -> list[_OverlapEntry]:
-    """Build the list of overlap-candidate entries for one composite.
-
-    Each unique store path in the composite produces one entry, prefixed
-    as ``<name>/`` to match what merging through ``Composite(...)`` would
-    produce. Ontology annotations are taken from the first port at each
-    path (sufficient for matching; downstream validation surfaces any
-    conflicts among multiple ports at the same path).
+    Paths are prefixed as ``<name>/`` to match what merging through
+    ``Composite(...)`` would produce. The annotation is the first port's
+    at each path; validation surfaces a conflict among several ports at
+    one path.
     """
     prefix = f"{name}/"
     spm = _store_port_map(composite.processes, composite.topology)
-    entries: list[_OverlapEntry] = []
-    seen: set[str] = set()
+    index: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    identity: dict[str, dict[str, str]] = {}
+    n_identified = 0
     for path, port_entries in spm.items():
         flat = path if path.startswith(prefix) else prefix + path
-        if flat in seen:
-            continue
-        seen.add(flat)
         port = port_entries[0].port
-        naked = flat[len(prefix) :]
-        last_seg = naked.rsplit("/", 1)[-1]
-        entries.append(
-            _OverlapEntry(
-                composite=name,
-                flat_path=flat,
-                naked=naked,
-                last_segment=last_seg,
-                ontology=dict(port.ontology) if port.ontology else {},
+        identity[flat] = port.ontology
+        is_entry = False
+        for qualifier, namespace, identifier in port.annotations:
+            if not identifier:
+                continue
+            index.setdefault((namespace, identifier), []).append(
+                (flat, qualifier)
             )
-        )
-    return entries
+            is_entry = is_entry or qualifier == IDENTITY
+        n_identified += is_entry
+    return index, identity, (n_identified, len(spm))
+
+
+def _identity_conflict(a: dict, b: dict) -> tuple[str, str, str] | None:
+    """The first namespace two identities both carry and disagree in, the
+    condition :class:`SemanticChecker` refuses a shared path on."""
+    for namespace in sorted(set(a) & set(b)):
+        if a[namespace] != b[namespace]:
+            return namespace, a[namespace], b[namespace]
+    return None
 
 
 def analyze_composability(**composites) -> ComposabilityReport:
-    """Find candidate biological overlaps across two or more composites.
+    """Find the store paths two or more composites annotate as the same
+    entity.
 
     Pass composites as kwargs — the kwarg name becomes the namespace
     prefix that :class:`hallsim.composite.Composite` will apply when
@@ -1110,54 +1169,76 @@ def analyze_composability(**composites) -> ComposabilityReport:
             rewire=report.suggested_rewire,
         )
 
-    Matching uses three strategies in priority order: shared ontology IDs
-    on the ports (highest confidence), exact name match after stripping
-    the namespace prefix, then substring match on the last path segment
-    (heuristic — surfaces candidates, never auto-applied without human
-    or agent confirmation).
+    A match is an ontology identifier both ports are annotated as
+    *being* (``is``) and nothing else. A name is not evidence of identity:
+    an exported model calls its species ``species_1``, and so does every
+    other one. An identifier shared under a weaker qualifier — a version
+    of the entry, a complex holding it — is listed in ``related`` and
+    never merged. Two composites with no shared identifier are joined by
+    a coupling edge, which is a claim about mechanism and is not looked
+    for here.
 
     The first composite (by kwarg order) wins as canonical in
     ``suggested_rewire``; later composites' paths are remapped onto it.
     """
-    if len(composites) < 2:
-        return ComposabilityReport(matches=(), suggested_rewire={})
-
-    composite_names = list(composites.keys())
-    universe = {
-        name: _build_overlap_universe(name, composites[name])
-        for name in composite_names
-    }
+    names = list(composites)
+    index = {}
+    identity = {}
+    identified = {}
+    for name in names:
+        index[name], identity[name], identified[name] = _paths_by_identifier(
+            name, composites[name]
+        )
 
     matches: list[OverlapMatch] = []
-    for i, name_a in enumerate(composite_names):
-        for name_b in composite_names[i + 1 :]:
-            for ea in universe[name_a]:
-                for eb in universe[name_b]:
-                    confidence, method = _match_score(ea, eb)
-                    if confidence > 0:
-                        matches.append(
-                            OverlapMatch(
-                                composite_a=name_a,
-                                path_a=ea.flat_path,
-                                composite_b=name_b,
-                                path_b=eb.flat_path,
-                                confidence=confidence,
-                                method=method,
-                            )
+    related: list[RelatedIdentifier] = []
+    suggested_rewire: dict[str, str] = {}
+    for i, name_a in enumerate(names):
+        for name_b in names[i + 1 :]:
+            shared: dict[tuple[str, str], tuple[str, str]] = {}
+            for key, paths_a in index[name_a].items():
+                paths_b = index[name_b].get(key)
+                if not paths_b:
+                    continue
+                is_a = [p for p, q in paths_a if q == IDENTITY]
+                is_b = [p for p, q in paths_b if q == IDENTITY]
+                for path_b in is_b:
+                    for path_a in is_a:
+                        shared.setdefault((path_a, path_b), key)
+                if len(is_a) < len(paths_a) or len(is_b) < len(paths_b):
+                    related.append(
+                        RelatedIdentifier(
+                            namespace=key[0],
+                            identifier=key[1],
+                            composite_a=name_a,
+                            paths_a=tuple(paths_a),
+                            composite_b=name_b,
+                            paths_b=tuple(paths_b),
                         )
-
-    # Build suggested rewire: each non-canonical path gets its highest-
-    # confidence canonical (first composite in kwarg order). When the
-    # same non-canonical path appears in multiple matches, the highest
-    # confidence wins.
-    rewire_picks: dict[str, tuple[float, str]] = {}
-    for m in matches:
-        prev = rewire_picks.get(m.path_b)
-        if prev is None or m.confidence > prev[0]:
-            rewire_picks[m.path_b] = (m.confidence, m.path_a)
-    suggested_rewire = {k: v[1] for k, v in rewire_picks.items()}
+                    )
+            n_a = Counter(path_a for path_a, _ in shared)
+            n_b = Counter(path_b for _, path_b in shared)
+            for (path_a, path_b), (namespace, identifier) in shared.items():
+                conflict = _identity_conflict(
+                    identity[name_a][path_a], identity[name_b][path_b]
+                )
+                matches.append(
+                    OverlapMatch(
+                        composite_a=name_a,
+                        path_a=path_a,
+                        composite_b=name_b,
+                        path_b=path_b,
+                        namespace=namespace,
+                        identifier=identifier,
+                        conflict=conflict,
+                    )
+                )
+                if conflict is None and n_a[path_a] == 1 and n_b[path_b] == 1:
+                    suggested_rewire.setdefault(path_b, path_a)
 
     return ComposabilityReport(
         matches=tuple(matches),
         suggested_rewire=suggested_rewire,
+        related=tuple(related),
+        identified=identified,
     )

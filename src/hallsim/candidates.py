@@ -3,7 +3,7 @@
 :mod:`hallsim.search` says what a repository holds. Whether the framework
 can use it is a different question, answered here by reading the thing
 itself. A model candidate is opened and asked what role a quantity plays
-in it (:func:`screen_species_roles`): annotation search answers "is this
+in it (:func:`species_roles`): annotation search answers "is this
 model about IL6", composing needs to know whether the model produces IL6,
 consumes it, reads it in a rate law, or holds it as a fixed input. Each
 is a different use. A producer supplies the quantity; a consumer or a
@@ -11,7 +11,7 @@ reader is downstream biology waiting for a producer to be attached by an
 edge. A dataset candidate is read against a composite's annotated store
 paths (:func:`coverage`): a deposit is a calibration target only if it
 measures something the composite carries. :func:`search_species` and
-:func:`search_measuring` are the two searches with their screen applied,
+:func:`search_measuring` are the two searches with that reading applied,
 and :func:`loader_route` says how the expression loader would read a
 platform, or why it cannot.
 """
@@ -48,20 +48,20 @@ ROLES = ("produces", "consumes", "reads", "input")
 
 
 @dataclass(frozen=True)
-class SpeciesScreen:
+class SpeciesRoles:
     """Which roles the species matching a pattern play in one deposit."""
 
     model_id: str
     #: ``match`` | ``no-match`` | ``qualitative`` (SBML-qual, a logical
     #: model) | ``constraint-based`` (SBML-fbc) | ``no-reactions`` |
     #: ``no-rate-laws`` | ``no-sbml`` | ``unreadable`` | ``fetch-failed`` |
-    #: ``unscreenable``
+    #: ``no-fetcher``
     status: str
     #: ``((species label, (role, ...)), ...)`` for every matching species.
     roles: tuple[tuple[str, tuple[str, ...]], ...] = ()
     n_species: int = 0
     n_reactions: int = 0
-    #: Why, when the deposit could not be screened.
+    #: Why, when the deposit's roles could not be read.
     note: str = ""
 
     @property
@@ -77,9 +77,9 @@ class SpeciesScreen:
         return self.having("produces")
 
 
-def _screen_xpp(
+def _xpp_roles(
     model_id: str, path, pattern: str, wanted: tuple[str, ...]
-) -> "SpeciesScreen":
+) -> "SpeciesRoles":
     """Screen an XPPAUT model, which declares dynamics and no reactions.
 
     Without reactions the only roles readable off the derivative are
@@ -92,7 +92,7 @@ def _screen_xpp(
     try:
         proc = process_from_xpp(str(path), name="m")
     except Exception as exc:
-        return SpeciesScreen(
+        return SpeciesRoles(
             model_id, "unreadable", note=f"{type(exc).__name__}: {exc}"
         )
     rx = re.compile(pattern, re.I)
@@ -104,12 +104,12 @@ def _screen_xpp(
         (s, ("produces",) if s in produced else ("consumes",))
         for s in sorted(states)
     )
-    return SpeciesScreen(
+    return SpeciesRoles(
         model_id,
         "match" if any(set(r) & set(wanted) for _, r in roles) else "no-match",
         roles,
         n_species=len(proc.ports_schema()),
-        note="XPPAUT; screened on the derivative, not on reactions",
+        note="XPPAUT; roles read from the derivative, not from reactions",
     )
 
 
@@ -251,13 +251,13 @@ def _reactionless_formalism(model) -> tuple[str, str]:
     )
 
 
-def screen_species_roles(
+def species_roles(
     candidates,
     pattern: str,
     *,
     roles: tuple[str, ...] = ROLES,
     timeout: float = 60.0,
-) -> list[SpeciesScreen]:
+) -> list[SpeciesRoles]:
     """What role each species matching ``pattern`` plays in each of
     ``candidates``, with ``match`` where one plays any of ``roles``.
 
@@ -274,7 +274,7 @@ def screen_species_roles(
     if unknown:
         raise ValueError(f"unknown roles {sorted(unknown)}; choose {ROLES}")
     wanted = tuple(roles)
-    out: list[SpeciesScreen] = []
+    out: list[SpeciesRoles] = []
     for cand in candidates:
         model_id, source = canonical_deposit(
             getattr(cand, "id", cand), getattr(cand, "source", "biomodels")
@@ -282,20 +282,20 @@ def screen_species_roles(
         try:
             paths = model_files(model_id, source, timeout)
         except LookupError as exc:
-            # A source without a fetcher is reported, never dropped — an
-            # unscreened hit is still a hit, and silently losing it looks
-            # like the repository had none.
+            # A source without a fetcher is reported, never dropped — a hit
+            # whose roles went unread is still a hit, and silently losing
+            # it looks like the repository had none.
             out.append(
-                SpeciesScreen(
+                SpeciesRoles(
                     str(model_id),
-                    "unscreenable",
+                    "no-fetcher",
                     note=f"{exc} (format {getattr(cand, 'format', '?')})",
                 )
             )
             continue
         except Exception as exc:  # network, 404, malformed accession
             out.append(
-                SpeciesScreen(
+                SpeciesRoles(
                     str(model_id),
                     "fetch-failed",
                     note=f"{type(exc).__name__}: {exc}",
@@ -310,16 +310,16 @@ def screen_species_roles(
         if ode and not [
             q for q in paths if str(q).lower().endswith((".xml", ".sbml"))
         ]:
-            out.append(_screen_xpp(str(model_id), ode[0], pattern, wanted))
+            out.append(_xpp_roles(str(model_id), ode[0], pattern, wanted))
             continue
         try:
             model, note = _first_readable_sbml(paths)
         except ImportError as exc:
-            out.append(SpeciesScreen(str(model_id), "no-sbml", note=str(exc)))
+            out.append(SpeciesRoles(str(model_id), "no-sbml", note=str(exc)))
             continue
         if model is None:
             status = "no-sbml" if "no .xml" in note else "unreadable"
-            out.append(SpeciesScreen(str(model_id), status, note=note))
+            out.append(SpeciesRoles(str(model_id), status, note=note))
             continue
         n_rx = model.getNumReactions()
         if n_rx and not any(
@@ -329,7 +329,7 @@ def screen_species_roles(
             # Nothing is produced by an arrow, so counting one as production
             # promotes a diagram to a model (Wu2010 has 254 such reactions).
             out.append(
-                SpeciesScreen(
+                SpeciesRoles(
                     str(model_id),
                     "no-rate-laws",
                     n_species=model.getNumSpecies(),
@@ -347,7 +347,7 @@ def screen_species_roles(
             # package the file carries says which formalism it is.
             status, note = _reactionless_formalism(model)
             out.append(
-                SpeciesScreen(
+                SpeciesRoles(
                     str(model_id),
                     status,
                     n_species=model.getNumSpecies(),
@@ -358,7 +358,7 @@ def screen_species_roles(
         found = sbml_species_roles(model, pattern)
         hit = any(set(rs) & set(wanted) for rs in found.values())
         out.append(
-            SpeciesScreen(
+            SpeciesRoles(
                 str(model_id),
                 "match" if hit else "no-match",
                 tuple(found.items()),
@@ -377,7 +377,7 @@ def search_species(
     limit: int = 40,
     sources=None,
     **kwargs,
-) -> list[SpeciesScreen]:
+) -> list[SpeciesRoles]:
     """Search **every** repository for ``query`` and say what role
     ``pattern`` plays in each hit.
 
@@ -388,7 +388,7 @@ def search_species(
     a candidate gets missed.
     """
     hits = search_for_model(query, limit=limit, sources=sources, **kwargs)
-    return screen_species_roles(hits, pattern, roles=roles)
+    return species_roles(hits, pattern, roles=roles)
 
 
 # ── A dataset that measures what a composite carries ────────────────
@@ -417,7 +417,8 @@ def coverage(candidate: DatasetCandidate, composite, ontmap=None) -> Coverage:
         tf_observables,
     )
 
-    ontmap = store_ontology_map(composite) if ontmap is None else ontmap
+    if ontmap is None:
+        ontmap = store_ontology_map(composite, qualifiers=None)
     m = candidate.measured
 
     def with_ns(ns: str) -> list[str]:
@@ -457,7 +458,7 @@ def search_measuring(
     course first."""
     from hallsim.reporter_wiring import store_ontology_map
 
-    ontmap = store_ontology_map(composite)
+    ontmap = store_ontology_map(composite, qualifiers=None)
     hits = search_for_dataset(query, limit=limit, sources=sources, **kwargs)
     kept = []
     for hit in hits:

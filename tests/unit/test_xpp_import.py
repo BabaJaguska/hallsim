@@ -88,6 +88,11 @@ def test_nested_if_then_else():
     assert _ev("if(x>0)then(if(y>0)then(1)else(2))else(3)", x=-1, y=0) == 3
 
 
+def test_log_with_a_stated_base():
+    assert _ev("log(10, x)", x=1000.0) == pytest.approx(3.0)
+    assert _ev("log(x)", x=math.e) == pytest.approx(1.0)
+
+
 def test_bad_expression_raises():
     with pytest.raises(XPPParseError):
         _xpp_expr_to_python("a +* b")
@@ -129,6 +134,13 @@ def test_decay_matches_analytic(tmp_path):
     res = _run(proc, t_span=(0.0, 4.0), macro_dt=0.01)
     x_final = float(res.get("x")[-1])
     assert x_final == pytest.approx(2.0 * math.exp(-0.5 * 4.0), abs=1e-3)
+
+
+def test_parameter_keyword_is_read_by_its_leading_letters(tmp_path):
+    src = "parm k=0.5, a=2\npartial=3\ninit x=2\nx' = -k*x + 0*partial\ndone\n"
+    proc = process_from_xpp(_write(tmp_path, src))
+    fields = {p.field for p in proc.calibratable_params()}
+    assert fields == {"parameters.k", "parameters.a"}
 
 
 def test_harmonic_oscillator_conserves_energy(tmp_path):

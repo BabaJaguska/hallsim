@@ -72,7 +72,7 @@ class GainEdge(Process):
             out = Port(
                 role=PortRole.EVOLVED,
                 default=self.target_default,
-                units="dimensionless",
+                units="",
                 description=self.target_description,
                 ontology=self.target_ontology or {},
                 reads_value=False,
@@ -81,7 +81,7 @@ class GainEdge(Process):
             out = Port(
                 role=PortRole.ASSIGNED,
                 default=self.offset,
-                units="dimensionless",
+                units="",
                 description=self.target_description
                 or "Linearly bridged algebraic signal.",
                 ontology=self.target_ontology or {},
@@ -91,7 +91,7 @@ class GainEdge(Process):
             self.source: Port(
                 role=PortRole.INPUT,
                 default=0.0,
-                units="dimensionless",
+                units="",
                 description=self.source_description,
                 ontology=self.source_ontology or {},
             ),

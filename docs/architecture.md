@@ -140,7 +140,7 @@ on hard conflicts (incompatible units, ontology mismatch at a shared path):
 
 | Subsystem | Checks |
 |---|---|
-| **UnitChecker** | pint dimensional analysis across shared store paths |
+| **UnitChecker** | pint dimensional analysis across shared store paths; an imported species carries the unit its file states, a coupling edge takes the unit of the path it feeds, and two compatible units on one path are rescaled into the first |
 | **SemanticChecker** | ontology-ID comparison (ChEBI, GO, SBO, UniProt) for species disambiguation |
 | **GraphAnalyzer** | feedback-cycle detection, fan-in, coupling density, unfed-INPUT detection |
 | **CouplingAuditor** | heuristic duplicate-reaction detection via description overlap |
@@ -166,7 +166,8 @@ from hallsim.sbml_import import process_from_sbml
 a = process_from_sbml(582, name="dp14").reconciled_to(86400.0)  # DallePezze 2014, days
 b = process_from_sbml(157, name="gz06").reconciled_to(86400.0)  # Geva-Zatorsky 2006, hours -> days
 report = analyze_composability(dp14=single_process_composite(a),
-                               gz06=single_process_composite(b))  # overlaps + rewire
+                               gz06=single_process_composite(b))
+print(report)  # paths annotated as the same entity, and related identifiers
 merged = Composite(processes={"dp14": a, "gz06": b},
                    rewire=report.suggested_rewire)
 ```
@@ -175,9 +176,13 @@ merged = Composite(processes={"dp14": a, "gz06": b},
 
 Two models both have an "NF-κB" — same entity (merge) or distinct (couple)?
 It's an identity question, not a biology one: run
-`analyze_composability(a=.., b=..)`. A shared ontology ID ⇒ same entity ⇒
-**merge** (point both at one store path; `EVOLVED` sums them;
-`report.suggested_rewire` → `Composite(rewire=..)`). No ontology match ⇒ take
+`analyze_composability(a=.., b=..)`. An ontology ID both species are
+annotated as *being* (`is`) ⇒ same entity ⇒ **merge** (point both at one
+store path; `EVOLVED` sums both models' fluxes into it, and the first
+model's initial value stands; `report.suggested_rewire` →
+`Composite(rewire=..)`). An ID shared under another qualifier — a version of
+the entry, a complex holding it — is listed in `report.related` and is a
+lead, not a merge. No match ⇒ take
 the conservative choice — **don't merge; add one documented coupling edge** —
 and let a held-out [gene-reporter](calibration.md) split score it. Before
 adding a model, `hallsim.diagnostics.recommend_coupling_source` checks whether
@@ -217,8 +222,8 @@ with `measure_unclamped_flux` and pick the rate with `place_clamp_rate`
 from an SBML file — from BioModels or a paper supplement — compiling its math
 through `hallsim.sbml_core` (libsbml → sympy → JAX), and:
 
-**A repository is not a format.** SBML comes from BioModels, from
-BioSimulations' COMBINE archives, and from paper supplements; XPP `.ode` comes
+**A repository is not a format.** SBML comes from BioModels, from JWS
+Online, and from paper supplements; XPP `.ode` comes
 from ModelDB and from supplements; CellML comes from the Physiome Model
 Repository. All three import: `process_from_sbml` and `process_from_xpp`,
 with a `.cps` or `.cellml` path converted to SBML on the way in
@@ -244,7 +249,7 @@ The importer:
   export).
   **A `Composite` expands a member process's events automatically**; discarding
   them is `proc.without_events()`, written at the call site so the discard is
-  visible where it is decided. `intake.triage_sbml` rejects two trigger
+  visible where it is decided. `intake.screen_sbml` rejects two trigger
   pathologies before import: complementary triggers sharing a boundary, which
   make the outcome depend on round-off at the crossing, and equalities against
   time, which make the scheduler's `macro_dt` decide whether the event fires at
@@ -258,7 +263,10 @@ The importer:
 - gives a species or parameter with no initial value the zero that
   libRoadRunner and COPASI give it, with a warning naming it, and ignores
   the value attribute on a rule's target, as SBML specifies;
-- extracts MIRIAM annotations into `Port.ontology` from species CVTerms;
+- reads every MIRIAM annotation on a species with its qualifier into
+  `Port.annotations`; `Port.ontology` is the `is` ones, which is what an
+  identity join reads, and a reader that wants a form of the molecule or a
+  complex holding it names the qualifiers it accepts;
 - freezes inert sinks (species reactions write and nothing reads) at their
   initial value so a degradation counter cannot grow without bound. A
   terminal product looks the same to that test: `proc.frozen_species()`
@@ -276,8 +284,8 @@ Discover-then-import is two calls — the catalog is directly usable by an agent
 from hallsim.search.models import search_for_model
 from hallsim.sbml_import import process_from_sbml
 
-# Every registered repository at once: BioModels, JWS Online, ModelDB,
-# BioSimulations and Europe PMC supplements; sources=[...] narrows it.
+# The default repositories at once: BioModels, JWS Online, ModelDB,
+# Physiome and Europe PMC supplements; sources=[...] names others.
 hits = search_for_model("genotoxic stress NFkB")   # -> [ModelCandidate, ...]
 proc = process_from_sbml(hits[0].id, name="dna_nfkb")   # fetch + generate
 ```
@@ -316,7 +324,7 @@ directly. The repository clients are the maintained ones where they exist:
 Biopython's E-utilities for GEO, `ppx` for PRIDE files, `petab` for PEtab
 problems, COPASI's bindings for COPASI files. `supply mcp` serves the
 search as tools — find_models, find_data, dataset_design, paper_datasets,
-sources, and the framework's screen_models — over stdio or HTTP, so Claude
+sources, and the framework's species_roles and screen_model — over stdio or HTTP, so Claude
 Code, Claude Desktop or any MCP client can call it (`mcp` extra).
 
 **The supply, measured.** `supply census run` puts every SBML deposit in
@@ -362,7 +370,7 @@ identifier, occupancy, proteome, regulon or panel, with the species
 relation recorded) and loadable (a reader exists, decided from the file
 list where a modality label cannot say). Arms, control, subjects and
 perturbation labels are recorded, not gated. `census-data report` writes
-the funnel; `census-data rescreen` re-judges stored rows and asks the
+the funnel; `census-data regate` re-judges stored rows and asks the
 repositories only for what `--files` (file lists a loader waits on) and
 `--factors` (the experimental factors ArrayExpress declares in
 BioStudies, which its search index omits) name.
@@ -543,7 +551,7 @@ Small modules a model author needs early, each importable on its own:
 | `hallsim.bifurcation` | `equilibrium`, `spectrum`, `codim1_scan` — continuation and stability analysis around a fixed point. `codim1_scan` finds both codimension-1 crossings, Hopf (oscillation onset) and fold (bistability, an invasion threshold), each with its normal-form coefficient. Pass `laws=` for any model with a conserved moiety, or the Newton is singular at every state. Continuation is plain Newton, so a branch is followed only until it folds — tracing both arms of a hysteresis loop needs a multi-seed sweep. |
 | `hallsim.stiffness` | `analyze_groups(composite, *, groups, t0, dt)` — per-group spectral abscissa, Jacobian condition number and state-scale spread, with the solver verdict. Keyword-only. |
 | `hallsim.structure` | What the declared symbolic forms (`reaction_channels`, `assignment_rules`, `rate_rules`) imply for a whole composite: `composite_stoichiometry` / `composite_moieties` (exact `N` and its integer moieties over store paths), `jacobian_pattern` + `compressed_jacobian` (the Jacobian in as many forward passes as its sparsity has colours; dense only on an undeclared process's own block), `check_pattern` (the pattern against the composite's derivative), `symbolic_field` (the field as sympy, over path and `<process>.<field>` parameter symbols). `steady_state` and `identifiability.structural_redundancy` are built on it. |
-| `hallsim.diagnostics` | `screen` (the constituents-first pre-flight: every member solo, from the composite's start), `screen_sensitivity`, and `recommend_coupling_source`. |
+| `hallsim.diagnostics` | `numerical_check` (the constituents-first pre-flight: every member solo, from the composite's start), `handle_sensitivity`, and `recommend_coupling_source`. |
 | `hallsim.attenuation` | `trace_path(composite, control, reporter, ...)` — follows a handle or a parameter to a reporter through the wiring, runs the composite at two settings of it, and reports the relative change at every store path on the route, naming the node where it collapses and the reactions that carry that step. The diagnosis behind a flat reporter or a structural verdict; the identifiability report points here. |
 | `hallsim.view` | `page_for(composite, registry, t_end=...)` + `serve(page)` (`simulate view module:name`): a Dash page for any composite with a levers tab (one slider per handle that reaches it, a trajectory row per process, a population band for reaction-level members), a wiring tab (processes opened into their reactions and states, a `trace_path` route coloured by relative change) and, when `--run` names one, a fit tab (a saved calibration run's history, parameters and concordance). The hallmark-lever demo is one `Page` over it. Needs the `app` extra. `bake(page, dir, step=0.25)` (`--bake DIR` on `simulate view` and on the lever demo) writes the levers as a static site instead: every slider setting on a grid, solved once, read back by plain HTML and JS from any static host. |
 
@@ -628,10 +636,10 @@ src/hallsim/
   bifurcation.py       — equilibrium, spectrum, codim-1 continuation
   validation.py        — unit / semantic / graph / coupling checks, analyze_composability
   diagnostics.py       — screen, coupling-source verdicts
-  intake.py            — triage_sbml, triage_model (a hit from any repository the search lists; XPPAUT through xpp_import), published_fit_chi2
+  intake.py            — screen_sbml, screen_model (a hit from any repository the search lists; XPPAUT through xpp_import), published_fit_chi2
   census.py            — the corpus census: every deposit through the gate, and the report
   census_snapshots.py  — the dated census tables shipped under reference/census, queried offline
-  agent_tools.py       — framework_tools: screen_models, triage_model and the census tables as MCP tools, added to the search server by `supply mcp`
+  agent_tools.py       — framework_tools: species_roles, screen_model (what `simulate screen` runs) and the census tables as MCP tools, added to the search server by `supply mcp`
   search/              — the repository layer; imports nothing from the rest of the package, and tests/unit/test_search_boundary.py keeps it so
     fetch.py           — one JSON getter, retry with backoff, concurrent fetch, the disk cache under ~/.cache/hallsim
     models.py          — search_for_model across BioModels, JWS, ModelDB, BioSimulations, Physiome, Europe PMC; a candidate's files, downloaded and cached
@@ -640,8 +648,8 @@ src/hallsim/
     web.py             — supply discover: papers, their PDFs, the repositories they cite
     datasets.py        — search_for_dataset (GEO and its DataSets, Expression Atlas, Zenodo, PRIDE, MetaboLights, Metabolomics Workbench, ArrayExpress, BioImage Archive, OSDR, ENCODE), parse_design and the designs a source states, a paper's own data and supplement tables, resolve_perturbation
     attached.py        — the data a model ships beside itself: PEtab problems (petab), COPASI fitting experiments (basico), a BioModels deposit's own tables
-    server.py          — the search as MCP tools: find_models, find_data, dataset_design, paper_datasets, sources; `hallsim.agent_tools.framework_tools` adds screen_models, triage_model, census_models, census_datasets (`supply mcp`)
-  screens.py           — where a hit meets the framework: what a model produces, what a dataset measures of a composite, how a platform loads
+    server.py          — the search as MCP tools: find_models, find_data, dataset_design, paper_datasets, sources; `hallsim.agent_tools.framework_tools` adds species_roles, screen_model, census_models, census_datasets (`supply mcp`)
+  candidates.py        — where a hit meets the framework: what a model produces, what a dataset measures of a composite, how a platform loads
   dataset_census.py    — the data census: every deposit through contrast → measured → matched → loadable
   measurements.py      — MeasuredDataset: the one contrast interface every reader returns
   metabolites.py       — MetaboLights MAF and Metabolomics Workbench mwTab readers, keyed by ChEBI

@@ -67,8 +67,9 @@ class FakeGraphs:
         if url.endswith("/works/pmid:1"):
             return {"id": "https://openalex.org/W1", "referenced_works": []}
         if url.endswith("/works") and params["filter"] == "cites:W1":
-            if params["cursor"] != "*":
-                return {"results": [], "meta": {"next_cursor": None}}
+            # One page, most-cited first: no cursor, which needs a key.
+            assert "cursor" not in params
+            assert params["sort"] == "cited_by_count:desc"
             return {
                 "results": [
                     {
@@ -238,7 +239,7 @@ def test_screen_returns_only_what_it_found_something_in(monkeypatch):
     monkeypatch.setattr(citations, "repositories_naming", naming)
     monkeypatch.setattr(citations, "classify_pointers", _classified)
 
-    hits = citations.screen_neighbours(
+    hits = citations.inspect_neighbours(
         [readable, with_file, closed, nothing], repo_limit=2
     )
     by = {h.paper.pmid: h for h in hits}
@@ -359,6 +360,6 @@ def test_expansion_reaches_the_known_descendants_and_sources(
 def test_a_closed_paper_is_screened_by_the_repositories_that_cite_it():
     found = expand(["PMID:17111212"], directions=("cited-by",))
     abo = [n for n in found.neighbours if n.paper.pmid == "38228814"]
-    hits = citations.screen_neighbours(abo, supplements=False)
+    hits = citations.inspect_neighbours(abo, supplements=False)
     kinds = {r.id: r.kind for r in hits[0].repositories}
     assert kinds["Layton-Lab/Sex-Specific-Exercise-Model"] == "source:matlab"

@@ -525,11 +525,11 @@ class Deposit:
     def inexact_species(self) -> tuple[tuple[str, str, str], ...]:
         """Species annotated by something weaker than identity.
 
-        Returned as ``(species, qualifier, term)``. The importer keeps the term
-        and drops the qualifier, so these reach a port looking exactly like an
-        ``is``, and a readout joining on one is measuring a different quantity
-        than it reports: ``isVersionOf`` is a kind of that molecule, ``hasPart``
-        is a complex containing it.
+        Returned as ``(species, qualifier, term)``. These reach a port's
+        ``annotations`` with the qualifier and stay out of its ``ontology``,
+        so an identity join does not see them: ``isVersionOf`` is a kind of
+        that molecule, ``hasPart`` is a complex containing it, and a readout
+        joined on either would measure a different quantity than it reports.
         """
         return tuple(
             (species.id, qualifier, f"{namespace}:{identifier}")

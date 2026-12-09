@@ -35,7 +35,7 @@ from pathlib import Path
 import pandas as pd
 
 from hallsim.store import as_paths
-from hallsim.process import PortRole
+from hallsim.process import IDENTITY, PortRole
 
 log = logging.getLogger(__name__)
 
@@ -162,24 +162,63 @@ def _human_symbol(uniprot: str) -> tuple[str | None, str | None]:
 # ── Ontology resolution over a composite ───────────────────────────
 
 
-def store_ontology_map(composite) -> dict[str, dict]:
-    """``store_path → {namespace: identifier}`` for every annotated path.
-
-    Namespaces are lower-cased so ``GO``/``go`` collapse. The first
-    non-empty annotation seen for a path wins (the species owner).
-    """
-    result: dict[str, dict] = {}
+def store_annotation_map(composite) -> dict[str, tuple]:
+    """``store_path → annotations`` for every annotated path: each
+    ``(qualifier, namespace, identifier)`` any port at the path carries, in
+    the order met."""
+    found: dict[str, tuple] = {}
     for pname, proc in composite.processes.items():
         topo = composite.topology[pname]
         for port_name, port in proc.ports_schema().items():
-            ont = getattr(port, "ontology", None)
-            if not ont:
+            notes = port.annotations
+            if not notes:
                 continue
             entry = topo.get(port_name, f"{pname}/{port_name}")
             for path in as_paths(entry):
-                if path not in result:
-                    result[path] = {k.lower(): v for k, v in ont.items()}
-    return result
+                seen = found.get(path)
+                # One annotated port per path is the usual case, and it
+                # keeps its tuple as it is.
+                found[path] = (
+                    notes
+                    if seen is None or seen == notes
+                    else tuple(dict.fromkeys(seen + tuple(notes)))
+                )
+    return found
+
+
+def ontology_under(annotations, qualifiers=(IDENTITY,)) -> dict[str, str]:
+    """``{namespace: identifier}`` over the annotations held under one of
+    ``qualifiers`` (``None``: any), an identity before a weaker relation
+    and otherwise the first per namespace. Namespaces are lower-cased so
+    ``GO``/``go`` collapse."""
+    out: dict[str, str] = {}
+    if qualifiers is None or IDENTITY in qualifiers:
+        for qualifier, namespace, identifier in annotations:
+            if qualifier == IDENTITY:
+                out.setdefault(namespace.lower(), identifier)
+    if qualifiers is None or qualifiers != (IDENTITY,):
+        for qualifier, namespace, identifier in annotations:
+            if qualifier != IDENTITY and (
+                qualifiers is None or qualifier in qualifiers
+            ):
+                out.setdefault(namespace.lower(), identifier)
+    return out
+
+
+def store_ontology_map(composite, qualifiers=(IDENTITY,)) -> dict[str, dict]:
+    """``store_path → {namespace: identifier}`` for every path annotated
+    under one of ``qualifiers``.
+
+    The default is what each path *is*, which is all an identity join may
+    read. ``qualifiers=None`` takes every relation the source states — a
+    form of the entry, a complex holding it, the gene encoding it — for a
+    search or a recommendation that a person then reviews.
+    """
+    return {
+        path: ont
+        for path, notes in store_annotation_map(composite).items()
+        if (ont := ontology_under(notes, qualifiers))
+    }
 
 
 def resolve_ontology(
@@ -193,7 +232,8 @@ def resolve_ontology(
     single INPUT source resolves to that source's annotation. Returns
     ``(annotation, resolved_path)``.
     """
-    ontmap = store_ontology_map(composite) if ontmap is None else ontmap
+    if ontmap is None:
+        ontmap = store_ontology_map(composite, qualifiers=None)
     if ontmap.get(path):
         return ontmap[path], path
     for pname, proc in composite.processes.items():
@@ -446,7 +486,7 @@ def validate_reporter_mappings(reporters, composite):
         ValidationResult,
     )
 
-    ontmap = store_ontology_map(composite)
+    ontmap = store_ontology_map(composite, qualifiers=None)
     results = []
     for rep in reporters:
         # No gene_symbol means no transcript is being claimed — an
@@ -470,7 +510,8 @@ def tf_observables(composite, ontmap=None) -> dict[str, str]:
     a transcription factor with regulon targets: the observables a
     transcriptome can report on, before any particular gene is chosen."""
     tf_set, _, _ = _collectri()
-    ontmap = store_ontology_map(composite) if ontmap is None else ontmap
+    if ontmap is None:
+        ontmap = store_ontology_map(composite, qualifiers=None)
     out = {}
     for path, ont in ontmap.items():
         uni = ont.get("uniprot")
@@ -489,7 +530,7 @@ def recommend_reporters(composite, measured_genes) -> list[dict]:
     """
     tf_set, edges, _ = _collectri()
     measured = {g.upper() for g in measured_genes}
-    ontmap = store_ontology_map(composite)
+    ontmap = store_ontology_map(composite, qualifiers=None)
     seen, out = set(), []
     for path, ont in ontmap.items():
         uni = ont.get("uniprot")

@@ -302,7 +302,10 @@ def around(
 
 def model_symbols(model) -> list[str]:
     """The HGNC symbols of the proteins a process or composite annotates
-    with UniProt, resolved through the reporter wiring's crosswalk."""
+    with UniProt, resolved through the reporter wiring's crosswalk. Every
+    UniProt annotation counts, under any qualifier: each component of a
+    complex and each member of a pooled species is a protein the literature
+    may name."""
     from hallsim.reporter_wiring import _human_symbol
 
     schemas = (
@@ -312,13 +315,12 @@ def model_symbols(model) -> list[str]:
     )
     accessions = []
     for schema in schemas:
-        for port in schema.values():
-            ont = {
-                k.lower(): v
-                for k, v in (getattr(port, "ontology", None) or {}).items()
-            }
-            if ont.get("uniprot"):
-                accessions.append(str(ont["uniprot"]))
+        accessions += [
+            str(identifier)
+            for port in schema.values()
+            for _, namespace, identifier in port.annotations
+            if namespace.lower() == "uniprot"
+        ]
     symbols = []
     for acc in dict.fromkeys(accessions):
         sym = _human_symbol(acc)[0]

@@ -34,7 +34,7 @@ import equinox as eqx
 import numpy as np
 
 from hallsim.imported import ImportedODEProcess
-from hallsim.process import Process
+from hallsim.process import IDENTITY, Process
 from hallsim.tracing import is_traced
 
 log = logging.getLogger(__name__)
@@ -319,7 +319,12 @@ class Target:
     annotated species plays ``role``. ``param`` is the dotted field a
     :class:`ParameterMapping` names; ``driven_by`` is the port that already
     drives it, when the composite wires the rate from outside; ``boundary``
-    marks a constant input of the model rather than a rate constant."""
+    marks a constant input of the model rather than a rate constant.
+    ``matched`` is the annotation it was found by, ``(qualifier, namespace,
+    identifier)``: the qualifier says whether the species is the entry, a
+    form of it, or a complex holding it. ``zero`` marks a parameter whose
+    value is exactly zero: a relative move multiplies it and leaves it
+    there."""
 
     process: str
     param: str
@@ -329,21 +334,34 @@ class Target:
     matched: tuple
     driven_by: str | None = None
     boundary: bool = False
+    zero: bool = False
 
 
-def _matches(port_ontology: dict, ontology: dict) -> tuple | None:
-    for key, value in ontology.items():
-        if port_ontology.get(key) == value:
-            return (key, value)
-    return None
+def _matches(annotations, ontology: dict, qualifiers=None):
+    """The first of a port's annotations naming an entry of ``ontology``
+    under an accepted qualifier, identity first; ``None`` if there is
+    none."""
+    hits = [
+        (qualifier, namespace, identifier)
+        for qualifier, namespace, identifier in annotations
+        if ontology.get(namespace) == identifier
+        and (qualifiers is None or qualifier in qualifiers)
+    ]
+    return min(hits, key=lambda hit: hit[0] != IDENTITY, default=None)
 
 
-def targets_for(composite, ontology: dict, role: str = "any") -> list[Target]:
+def targets_for(
+    composite, ontology: dict, role: str = "any", *, qualifiers=None
+) -> list[Target]:
     """Every parameter of ``composite`` that a handle aimed at ``ontology``
     could move, read off the members' declared reaction channels.
 
     ``ontology`` is ``{"uniprot": "P04637"}``, ``{"go": ...}`` or any key a
-    port carries; a port matches when one entry agrees. ``role`` is what the
+    port carries; a port matches when one of its annotations agrees, under
+    any qualifier unless ``qualifiers`` names the ones to accept: a handle
+    on a protein reaches its phosphorylated form (``isVersionOf``) and the
+    complexes holding it (``hasPart``) as well as the species that ``is``
+    it, and ``Target.matched`` says which. ``role`` is what the
     species does in the reaction whose rates are returned: ``production``,
     ``consumption``, ``modifier`` (read by the law, unchanged by it), or
     ``any``. A member with no symbolic form contributes nothing.
@@ -361,7 +379,7 @@ def targets_for(composite, ontology: dict, role: str = "any") -> list[Target]:
         matched = {
             port: m
             for port, spec in schema.items()
-            if (m := _matches(spec.ontology or {}, ontology))
+            if (m := _matches(spec.annotations, ontology, qualifiers))
         }
         if not matched:
             continue
@@ -399,6 +417,7 @@ def targets_for(composite, ontology: dict, role: str = "any") -> list[Target]:
                                 r,
                                 m,
                                 boundary=sym in boundary,
+                                zero=not np.any(np.asarray(values[sym])),
                             )
                         )
                     elif sym in drivers:
@@ -427,16 +446,32 @@ def suggest_mappings(
     """:func:`targets_for` as ready :class:`ParameterMapping` entries, one
     per parameter, describing the reactions and the annotation it was found
     by. Paste into a registry after reading them: a suggestion is a place
-    the biology could act, not a claim that it does."""
+    the biology could act, not a claim that it does. A parameter whose
+    value is exactly zero is left out and named in the log: these mappings
+    scale a rate, and a rate at zero stays there."""
     grouped: dict[tuple[str, str], list[Target]] = {}
+    zeros: set[str] = set()
     for t in targets_for(composite, ontology, role):
+        if t.zero:
+            zeros.add(f"{t.process}.{t.param}")
+            continue
         grouped.setdefault((t.process, t.param), []).append(t)
+    if zeros:
+        log.info(
+            "not suggested, exactly zero in the model and so unmoved by a "
+            "relative mapping: %s",
+            ", ".join(sorted(zeros)),
+        )
     out = []
     for (process, param), hits in grouped.items():
         first = hits[0]
         reactions = ", ".join(sorted({h.reaction for h in hits}))
         roles = "/".join(sorted({h.role for h in hits}))
-        note = f"{roles} of {first.species} ({first.matched[0]}:{first.matched[1]}) in {reactions}"
+        qualifier, namespace, identifier = first.matched
+        note = (
+            f"{roles} of {first.species} "
+            f"({qualifier} {namespace}:{identifier}) in {reactions}"
+        )
         if first.driven_by:
             note += f"; driven through port {first.driven_by}"
         if first.boundary:

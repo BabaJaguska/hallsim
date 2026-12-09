@@ -1,9 +1,9 @@
-"""The screens between a search hit and the framework: what a model
+"""What a search hit is to the framework: what a model
 produces, what a dataset measures of a composite, how a platform loads."""
 
 import pandas as pd
 
-from hallsim import screens
+from hallsim import candidates
 from hallsim.search.datasets import DatasetCandidate, Measured
 
 
@@ -102,14 +102,16 @@ class TestSpeciesRoleScreen:
             return type("_K", (), {"getMath": lambda s: math})()
 
     def _patch(self, monkeypatch, model):
-        monkeypatch.setattr(screens, "model_files", lambda *a: ["/tmp/x.xml"])
         monkeypatch.setattr(
-            screens, "_first_readable_sbml", lambda paths: (model, "")
+            candidates, "model_files", lambda *a: ["/tmp/x.xml"]
+        )
+        monkeypatch.setattr(
+            candidates, "_first_readable_sbml", lambda paths: (model, "")
         )
 
     def _one(self, monkeypatch, model, pattern, **kw):
         self._patch(monkeypatch, model)
-        (row,) = screens.screen_species_roles(["MODEL1"], pattern, **kw)
+        (row,) = candidates.species_roles(["MODEL1"], pattern, **kw)
         return row
 
     def test_a_reactionless_deposit_is_not_a_no_match(self, monkeypatch):
@@ -212,9 +214,9 @@ class TestSpeciesRoleScreen:
         def refuse(model_id, source, timeout):
             raise LookupError(f"no SBML fetcher for source {source!r}")
 
-        monkeypatch.setattr(screens, "model_files", refuse)
-        (row,) = screens.screen_species_roles(["12345"], "IL6")
-        assert row.status == "unscreenable"
+        monkeypatch.setattr(candidates, "model_files", refuse)
+        (row,) = candidates.species_roles(["12345"], "IL6")
+        assert row.status == "no-fetcher"
         assert "no SBML fetcher" in row.note
 
 
@@ -270,16 +272,16 @@ def _candidate(measured, **kw):
 def test_coverage_joins_measured_quantities_to_store_paths():
     comp = _annotated_composite()
     M = Measured
-    cov = screens.coverage(
+    cov = candidates.coverage(
         _candidate(M("metabolomics", False, ("chebi:15422",))), comp
     )
     assert (cov.paths, cov.via) == (("cell/atp",), "direct")
-    cov = screens.coverage(_candidate(M("proteomics", True)), comp)
+    cov = candidates.coverage(_candidate(M("proteomics", True)), comp)
     assert (cov.paths, cov.via) == (("cell/p53",), "complete")
-    cov = screens.coverage(_candidate(M("expression", True)), comp)
+    cov = candidates.coverage(_candidate(M("expression", True)), comp)
     assert (cov.paths, cov.via) == (("cell/p53",), "regulon")  # p53 is a TF
-    assert not screens.coverage(_candidate(M("imaging")), comp)
-    assert not screens.coverage(
+    assert not candidates.coverage(_candidate(M("imaging")), comp)
+    assert not candidates.coverage(
         _candidate(M("metabolomics", False, ("chebi:1",))), comp
     )
 
@@ -292,8 +294,8 @@ def test_loader_route_names_the_column_or_the_failure():
             "gene_assignment": [f"NM_{i} // GENE{i} // x" for i in range(8)],
         }
     )
-    assert screens.loader_route(head) == (
+    assert candidates.loader_route(head) == (
         "the loader reads symbols from column 'gene_assignment'"
     )
-    assert "cannot map" in screens.loader_route(head[["ID", "probeset_id"]])
-    assert "no platform table" in screens.loader_route(pd.DataFrame())
+    assert "cannot map" in candidates.loader_route(head[["ID", "probeset_id"]])
+    assert "no platform table" in candidates.loader_route(pd.DataFrame())

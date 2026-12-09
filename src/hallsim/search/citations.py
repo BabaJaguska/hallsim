@@ -10,9 +10,9 @@ repository holds, and whether its supplement carries a model file. Only a
 paper the screen finds something in comes back, each saying which seed
 reached it and in which direction.
 
-    from hallsim.search.citations import expand, screen_neighbours
+    from hallsim.search.citations import expand, inspect_neighbours
     found = expand(["PMID:17111212"], directions=("cited-by",))
-    for hit in screen_neighbours(found.neighbours):
+    for hit in inspect_neighbours(found.neighbours):
         print(hit.via, hit.paper.title, [r.kind for r in hit.repositories])
 
 The fan-out is capped per seed and direction, most-cited first: a classic is
@@ -54,6 +54,8 @@ PER_SEED = 100
 DEPOSIT_KINDS = ("biomodels", "modeldb", "zenodo", "figshare")
 _LOOKUP_BATCH = 50
 _OPENALEX_BATCH = 50
+#: The service's largest page.
+_OPENALEX_PAGE = 200
 _WORKERS = 8
 _OPENALEX_FIELDS = "id,ids,doi,title,publication_year,cited_by_count"
 
@@ -281,8 +283,9 @@ def _openalex_row(work: dict) -> tuple[str | None, Paper]:
 def openalex_neighbours(
     seed: Paper, direction: str, *, timeout: float = 45.0
 ) -> list[tuple[str | None, Paper]]:
-    """``(identifier, stub)`` for each paper OpenAlex lists as citing
-    ``seed`` or cited by it. OpenAlex resolves a seed by PMID or DOI."""
+    """``(identifier, stub)`` for each paper OpenAlex lists as cited by
+    ``seed``, or for the most-cited :data:`_OPENALEX_PAGE` of those citing
+    it. OpenAlex resolves a seed by PMID or DOI."""
     if seed.pmid:
         handle = f"pmid:{seed.pmid}"
     elif seed.doi:
@@ -299,25 +302,30 @@ def openalex_neighbours(
     wid = work["id"].rsplit("/", 1)[-1]
     works: list[dict] = []
     if direction == "cited-by":
-        cursor = "*"
-        while cursor:
-            page = cached_json(
-                f"openalex-cites|{wid}|{cursor}|{month}",
-                lambda c=cursor: _openalex_get(
-                    "/works",
-                    {
-                        "filter": f"cites:{wid}",
-                        "per-page": 200,
-                        "cursor": c,
-                        "select": _OPENALEX_FIELDS,
-                    },
-                    timeout,
-                ),
+        # One page, most-cited first: the walk keeps the most-cited few of
+        # each seed, and the service pages further only for a keyed caller.
+        page = cached_json(
+            f"openalex-cites|{wid}|most-cited|{month}",
+            lambda: _openalex_get(
+                "/works",
+                {
+                    "filter": f"cites:{wid}",
+                    "per-page": _OPENALEX_PAGE,
+                    "sort": "cited_by_count:desc",
+                    "select": _OPENALEX_FIELDS,
+                },
+                timeout,
+            ),
+        )
+        works = page.get("results", [])
+        listed = (page.get("meta") or {}).get("count") or len(works)
+        if listed > len(works):
+            log.info(
+                "openalex lists %d papers citing %s; read the %d most cited",
+                listed,
+                seed.label,
+                len(works),
             )
-            works += page.get("results", [])
-            cursor = (page.get("meta") or {}).get("next_cursor")
-            if not page.get("results"):
-                break
     else:
         refs = [w.rsplit("/", 1)[-1] for w in work.get("referenced_works", [])]
         for start in range(0, len(refs), _OPENALEX_BATCH):
@@ -391,7 +399,7 @@ def expand(
     seeds, at most ``per_seed`` per seed and direction (most-cited first).
     A seed is a :class:`Paper` or a PMID, PMC id or DOI. Each seed,
     direction and graph is walked concurrently. Unscreened — pass the
-    result to :func:`screen_neighbours`."""
+    result to :func:`inspect_neighbours`."""
     bad = set(directions) - set(DIRECTIONS) | set(graphs) - set(GRAPHS)
     if bad:
         raise ValueError(
@@ -499,7 +507,7 @@ def _supplement(paper: Paper, timeout: float) -> tuple[str, ...]:
     return tuple(str(f) for f in files)
 
 
-def screen_neighbours(
+def inspect_neighbours(
     neighbours: Iterable[Neighbour],
     *,
     repo_limit: int = 20,

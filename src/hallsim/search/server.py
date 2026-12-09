@@ -24,6 +24,7 @@ from hallsim.search.datasets import (
     search_for_dataset,
 )
 from hallsim.search.fetch import index_notice
+from hallsim.search.models import DEFAULT_SOURCES as MODEL_DEFAULT_SOURCES
 from hallsim.search.models import SOURCES as MODEL_SOURCES
 from hallsim.search.models import search_for_model
 
@@ -69,13 +70,15 @@ def build_server(name: str = "hallsim-search"):
         query: str, limit: int = 10, sources: list[str] | None = None
     ) -> dict:
         """Deposited models matching a query, across BioModels, JWS Online,
-        ModelDB, BioSimulations, Physiome and Europe PMC supplements.
-        ``sources`` narrows to names from ``sources()``. ``hits`` are the
+        ModelDB, Physiome and Europe PMC supplements. ``sources`` names
+        the ones to ask, from ``sources()``. ``hits`` are the
         deposits; ``notices`` says which sources answered from an index
         past its time or have none on this machine yet, and so may be
         missing recent deposits. The search itself never downloads one."""
         hits = search_for_model(query, limit=limit, sources=sources)
-        return answer([asdict(c) for c in hits], sources or MODEL_SOURCES)
+        return answer(
+            [asdict(c) for c in hits], sources or MODEL_DEFAULT_SOURCES
+        )
 
     @mcp.tool
     def find_data(
@@ -128,10 +131,11 @@ def build_server(name: str = "hallsim-search"):
 
     @mcp.tool
     def sources() -> dict:
-        """The registered model and data sources, and the data sources
-        searched by default."""
+        """The registered model and data sources, and the ones searched
+        by default."""
         return {
             "models": list(MODEL_SOURCES),
+            "models_default": list(MODEL_DEFAULT_SOURCES),
             "data": list(SOURCES),
             "data_default": list(DEFAULT_SOURCES),
         }

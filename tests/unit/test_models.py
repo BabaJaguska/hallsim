@@ -213,6 +213,25 @@ def test_shooting_stabilizer_knobs_run_and_stay_finite():
         assert jnp.all(jnp.isfinite(d)), kw
 
 
+def test_neuralode_fitters_take_one_trajectory_without_a_batch_axis():
+    from hallsim.models.neuralode import (
+        fit_neuralode_derivative,
+        fit_neuralode_shooting,
+    )
+
+    ts = jnp.linspace(0.0, 4.0, 60)
+    ys = jnp.stack([jnp.cos(ts), -jnp.sin(ts)], axis=-1)
+    kw = dict(fields=("x", "y"), width=8, depth=1, steps=3)
+    for fit in (fit_neuralode_derivative, fit_neuralode_shooting):
+        one = fit(ts, ys, **kw)
+        batched = fit(ts, ys[None], **kw)
+        state = {"state": jnp.array([0.5, 0.5])}
+        assert jnp.allclose(
+            one.derivative(0.0, state)["state"],
+            batched.derivative(0.0, state)["state"],
+        )
+
+
 # ── Hallmark Handles ────────────────────────────────────────────────────
 
 

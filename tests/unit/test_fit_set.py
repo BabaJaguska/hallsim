@@ -111,7 +111,7 @@ def test_the_kept_set_satisfies_its_own_tolerance(monkeypatch):
     assert not ({"base", "near"} <= set(choice.keep))
 
 
-def test_screen_fittable_pools_the_composite_s_own_surface():
+def test_choose_fittable_pools_the_composite_s_own_surface():
     """The screen's pool is what the processes declare fittable, and the
     problem is rebuilt over it without the caller naming anything."""
     import pandas as pd
@@ -119,7 +119,7 @@ def test_screen_fittable_pools_the_composite_s_own_surface():
     from hallsim.calibration import CalibrationProblem, Condition, FitParam
     from hallsim.composite import Composite
     from hallsim.gene_reporters import Readout
-    from hallsim.identifiability import screen_fittable
+    from hallsim.identifiability import choose_fittable
     from hallsim.process import Port, PortRole, Process, calibratable
 
     class Decay(Process):
@@ -150,7 +150,7 @@ def test_screen_fittable_pools_the_composite_s_own_surface():
         t_end=2.0,
         n_save=3,
     )
-    choice = screen_fittable(problem, sigma=0.3)
+    choice = choose_fittable(problem, sigma=0.3)
     assert set(choice.keep) | set(choice.drop) == {"d.rate"}
 
 

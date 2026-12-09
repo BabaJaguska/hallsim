@@ -133,13 +133,13 @@ def test_the_framework_tools_open_a_deposit(monkeypatch):
 
     def triage(model_id, source="biomodels", **kw):
         asked.update(model_id=model_id, source=source, **kw)
-        return intake.TriageVerdict(
+        return intake.ScreenVerdict(
             name=f"{source}:{model_id}",
             status="unscreenable",
             blockers=("no fetcher",),
         )
 
-    monkeypatch.setattr(intake, "triage_model", triage)
+    monkeypatch.setattr(intake, "screen_model", triage)
     table = pd.DataFrame(
         [
             {
@@ -175,7 +175,7 @@ def test_the_framework_tools_open_a_deposit(monkeypatch):
 
     mcp = framework_tools(server.build_server())
     v = _call(
-        mcp, "triage_model", model_id="x", source="biosimulations", t_end=3
+        mcp, "screen_model", model_id="x", source="biosimulations", t_end=3
     )
     assert asked == {
         "model_id": "x",

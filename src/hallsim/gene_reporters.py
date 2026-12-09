@@ -362,7 +362,12 @@ def trajectory_readouts(*paths: str, scale: float = 1.0) -> list[Readout]:
 
 
 def derive_readouts(
-    composite, dataset, *, summary=last_value, scale: float = 1.0
+    composite,
+    dataset,
+    *,
+    summary=last_value,
+    scale: float = 1.0,
+    accept: tuple[str, ...] = (),
 ) -> list[Readout]:
     """Readouts where a species and the data name the same thing.
 
@@ -371,8 +376,21 @@ def derive_readouts(
     quantity. No list to pick from, and it works on a deposit nobody has read.
     A species with no identifier yields nothing here — state that one
     yourself as a :class:`Readout`.
+
+    Only an ``is`` annotation says the two sides are one quantity, and only
+    those join as ``derived``. ``accept`` names weaker qualifiers to take on
+    as well: ``("isEncodedBy",)`` reads a protein against the transcript of
+    its gene, ``("isVersionOf",)`` a phosphorylated form against its parent.
+    A readout found only that way is ``supplied``, because the
+    correspondence is then the caller's assumption. What a weaker relation
+    would have joined and was not accepted is logged, by qualifier.
     """
-    from hallsim.reporter_wiring import paths_measuring, store_ontology_map
+    from hallsim.process import IDENTITY
+    from hallsim.reporter_wiring import (
+        ontology_under,
+        paths_measuring,
+        store_annotation_map,
+    )
 
     space = dataset.measures
     if not space:
@@ -381,18 +399,46 @@ def derive_readouts(
             "nothing joins to it by identity; supply the correspondences "
             "instead."
         )
-    matched = paths_measuring(
-        store_ontology_map(composite), space, dataset.measured
-    )
+    notes = store_annotation_map(composite)
+
+    def joined(qualifiers) -> dict[str, str]:
+        view = {p: ontology_under(a, qualifiers) for p, a in notes.items()}
+        return paths_measuring(view, space, dataset.measured)
+
+    exact = joined((IDENTITY,))
+    taken = {p: k for p, k in joined(tuple(accept)).items() if p not in exact}
+    weaker = {q for a in notes.values() for q, _, _ in a} - {IDENTITY}
+    left = {
+        q: sorted(set(joined((q,))) - set(exact) - set(taken))
+        for q in sorted(weaker - set(accept))
+    }
+    left = {q: paths for q, paths in left.items() if paths}
+    if left:
+        log.log(
+            logging.INFO if exact or taken else logging.WARNING,
+            "%s not joined: the dataset measures an entry these paths are "
+            "annotated with, under a qualifier weaker than identity (%s). "
+            "accept=(...) reads them as supplied readouts.",
+            sum(map(len, left.values())),
+            "; ".join(
+                f"{q}: {', '.join(paths[:5])}"
+                + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+                for q, paths in left.items()
+            ),
+        )
     return [
         Readout(
             path=path,
-            key=matched[path],
+            key=found[path],
             summary=summary,
             scale=scale,
-            provenance=Provenance.DERIVED,
+            provenance=provenance,
         )
-        for path in sorted(matched)
+        for found, provenance in (
+            (exact, Provenance.DERIVED),
+            (taken, Provenance.SUPPLIED),
+        )
+        for path in sorted(found)
     ]
 
 

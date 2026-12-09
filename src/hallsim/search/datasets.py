@@ -1792,6 +1792,10 @@ OMICSDI_MODALITY = (
     ("genomics", "genotype", True),
     ("models", "model", False),
 )
+#: OmicsDI's repository of papers' supplementary files, one entry a paper:
+#: no omics type, no samples, and most of what an unfiltered query returns.
+#: A paper's own data is reached from the paper (:func:`datasets_of`).
+OMICSDI_LITERATURE = "biostudies-literature"
 #: OmicsDI's names for repositories this package names otherwise.
 OMICSDI_SOURCE = {
     "metabolights_dataset": "metabolights",
@@ -1818,13 +1822,20 @@ def search_omicsdi(
     """EBI's OmicsDI, one index over 29 repositories — GEO, ArrayExpress,
     PRIDE, MetaboLights, Metabolomics Workbench, Expression Atlas, the
     BioImage Archive, LINCS, MassIVE and more — searched once. Models are
-    left to the model search. A GEO hit is read again from GEO so its
-    sample titles, and so its design, come along; the index carries
-    neither. ``organism`` filters the hits by the names the index lists."""
+    left to the model search, and the index's entries for papers'
+    supplementary files to the paper search: the query excludes them, so
+    they do not take the places of datasets. A GEO hit is read again from
+    GEO so its sample titles, and so its design, come along; the index
+    carries neither. ``organism`` filters the hits by the names the index lists.
+    """
     size = limit * 4 if organism else limit
     payload = get_json(
         f"{OMICSDI}/dataset/search",
-        {"query": query, "size": size, "start": 0},
+        {
+            "query": f'({query}) AND NOT repository:"{OMICSDI_LITERATURE}"',
+            "size": size,
+            "start": 0,
+        },
         timeout,
     )
     log.info("omicsdi '%s': %s hits", query, payload.get("count", "?"))
@@ -1838,6 +1849,8 @@ def search_omicsdi(
         if measured.modality == "model":
             continue
         raw_source = str(h.get("source") or "")
+        if raw_source == OMICSDI_LITERATURE:
+            continue
         source = OMICSDI_SOURCE.get(raw_source, raw_source)
         accession = str(h.get("id") or "")
         cand = DatasetCandidate(

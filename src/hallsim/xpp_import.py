@@ -61,6 +61,15 @@ class UnsupportedXPPFeatureError(Exception):
 # XPP math dialect → JAX
 # ---------------------------------------------------------------------------
 
+
+def _log(x, *value):
+    """Natural log of one argument; ``log(base, x)`` with two, the form
+    an SBML export writes for a logarithm with a stated base."""
+    if not value:
+        return jnp.log(x)
+    return jnp.log(value[0]) / jnp.log(x)
+
+
 # Built-in names an XPP expression may reference, mapped to their JAX
 # equivalents. These shadow Python builtins (abs/min/max/pow) inside the
 # eval namespace so traced arrays never hit a Python comparison. XPP's
@@ -79,7 +88,7 @@ _XPP_MATH: dict[str, Any] = {
     "cosh": jnp.cosh,
     "tanh": jnp.tanh,
     "exp": jnp.exp,
-    "log": jnp.log,
+    "log": _log,
     "ln": jnp.log,
     "log10": jnp.log10,
     "sqrt": jnp.sqrt,
@@ -323,6 +332,17 @@ _KEYWORDS_PARAM = {
     "num",
 }
 _KEYWORDS_INIT = {"i", "in", "ini", "init", "initial", "inits"}
+
+
+def _is_param_keyword(kw: str, line: str) -> bool:
+    """XPPAUT reads a declaration keyword by its leading letters, so
+    ``parm`` and ``pars`` declare parameters as ``par`` does. A variable
+    whose own name starts that way is followed by ``=``."""
+    return kw.startswith("par") and not line[len(kw) :].lstrip().startswith(
+        "="
+    )
+
+
 _UNSUPPORTED = {
     "wiener",
     "global",
@@ -414,7 +434,7 @@ def _parse_xpp_text(text: str) -> _ParsedXPP:
 
         # keyword-led declarations: par / number / init
         kw = low.split(maxsplit=1)[0]
-        if kw in _KEYWORDS_PARAM:
+        if kw in _KEYWORDS_PARAM or _is_param_keyword(kw, low):
             for name, val in _ASSIGN_NUM.findall(line[len(kw) :]):
                 p.params[name.lower()] = float(val)
             continue

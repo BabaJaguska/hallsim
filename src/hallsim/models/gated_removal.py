@@ -50,7 +50,7 @@ class GatedRemoval(Process):
             "target": Port(
                 role=PortRole.EVOLVED,
                 default=self.target_default,
-                units="dimensionless",
+                units="",
                 description=self.target_description,
                 ontology=self.target_ontology or {},
                 reads_value=True,
@@ -58,7 +58,7 @@ class GatedRemoval(Process):
             "trigger": Port(
                 role=PortRole.INPUT,
                 default=0.0,
-                units="dimensionless",
+                units="",
                 description=self.trigger_description,
                 ontology=self.trigger_ontology or {},
             ),

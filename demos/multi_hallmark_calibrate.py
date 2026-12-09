@@ -1240,7 +1240,7 @@ def cmd_screen(args) -> None:
     the dosing sources define the experiment and are not candidates. The
     noise scale is measured from the latest fit's residuals when there is
     one, else from the published point."""
-    from hallsim.identifiability import residual_scale, screen_fittable
+    from hallsim.identifiability import residual_scale, choose_fittable
     from hallsim.models.forcing import PulseSource, StepSource
 
     problem = build_problem(
@@ -1295,7 +1295,7 @@ def cmd_screen(args) -> None:
             flush=True,
         )
     print(
-        screen_fittable(problem, pool, sigma=sigma, must_keep=keep), flush=True
+        choose_fittable(problem, pool, sigma=sigma, must_keep=keep), flush=True
     )
 
 

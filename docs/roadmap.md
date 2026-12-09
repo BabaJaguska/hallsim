@@ -279,6 +279,52 @@ import it.
   its members' events by default, so a SED-ML task runs the model as
   deposited.
 
+### PEtab: run a problem's own conditions and observables
+
+* [ ] **Simulate a PEtab problem as stated, and score it with the `petab`
+  library.** A PEtab problem is the one deposit that carries the model, the
+  data it was fitted to, the conditions, the observable formulas and the
+  noise model together. `hallsim.petab_data.PetabDataset` reads the
+  measurement side and `hallsim.search.attached` indexes the benchmark
+  collection; the simulation side is the piece to add: set the published
+  parameter values, apply each condition's overrides, run to the measurement
+  times, evaluate the observable formulas, and return a simulation table in
+  PEtab's own layout. `petab.calculate_chi2` and `calculate_llh` take it from
+  there, so no residual or noise arithmetic is written here.
+
+  Three things fall out of it:
+  - **A reproduction check that runs from an id.** `intake.published_fit_chi2`
+    takes a hand-built observable map and a typed-in χ²; for a PEtab problem
+    both are in the files. This is the form in which the check could be
+    served as an MCP tool, answering reproduces / does not / ships no fitting
+    data.
+  - **A correctness benchmark.** 33 of the 35 benchmark problems ship
+    `simulations.tsv`, a reference simulation at the published parameters, so
+    import, conditions and solving are compared point by point on real
+    models.
+  - **A calibration benchmark.** The same problems are fits with real data,
+    a stated noise model and a known optimum, which is the ground truth the
+    calibration and identifiability work can be scored against.
+
+  Scope, measured 2026-12-08 over the 35 problems (all 35 import):
+  - 25 need nothing beyond the plain case: no pre-equilibration, no events,
+    200 species or fewer. Conditions set parameters in 27 problems and species
+    initial values in 5, none set a compartment; 15 use per-measurement
+    observable parameters (a scaling or offset substituted into the formula);
+    every noise model is normal; 6 problems carry log10-transformed
+    observables and 2 natural-log ones, which the library applies.
+  - 6 more need pre-equilibration or a steady-state row (`time = inf`), which
+    `steady_state` supplies.
+  - 4 are out of the first pass: two with events, and Chen 2009 (500 species)
+    and Fröhlich 2018 (1,396 species, 9,570 conditions).
+
+  How many match their reference simulation is not known until it is run;
+  a mismatch is a finding about the import or the clock. Before extending
+  past the benchmark collection, count the BioModels deposits whose COPASI
+  file carries a parameter-estimation task (`attached.copasi_experiments`
+  reads one; nobody has tallied them). A deposit's own data tables are not a
+  route: 66 of 2,531 list any, and 51 of those are not kinetic models.
+
 ### CellML
 
 * [x] **Importer landed 2026-10-07.** `hallsim.cellml_import` reads a

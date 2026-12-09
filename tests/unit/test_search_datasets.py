@@ -380,10 +380,11 @@ def test_geo_enumeration_pages_through_the_history_server(monkeypatch):
 
 
 def test_omicsdi_hits_are_the_deposits_the_index_lists(monkeypatch):
+    asked = []
+
     def fake(url, params, timeout):
-        assert (
-            url.endswith("/dataset/search") and params["query"] == "rapamycin"
-        )
+        assert url.endswith("/dataset/search")
+        asked.append(params["query"])
         return {
             "count": 3,
             "datasets": [
@@ -410,6 +411,14 @@ def test_omicsdi_hits_are_the_deposits_the_index_lists(monkeypatch):
                     "description": "",
                     "organisms": [],
                     "omicsType": ["Models"],
+                },
+                {
+                    "id": "S-EPMC2896914",
+                    "source": "biostudies-literature",
+                    "title": "a paper",
+                    "description": "",
+                    "organisms": [],
+                    "omicsType": ["Unknown"],
                 },
             ],
         }
@@ -441,7 +450,10 @@ def test_omicsdi_hits_are_the_deposits_the_index_lists(monkeypatch):
     assert [(h.source, h.accession) for h in hits] == [
         ("geo", "GSE21755"),
         ("metabolights", "MTBLS1"),
-    ]  # the model is left to the model search
+    ]  # the model is left to the model search, the paper to the papers
+    assert asked[0] == (
+        '(rapamycin) AND NOT repository:"biostudies-literature"'
+    )
     assert hits[0].title == "from GEO" and hits[0].design.time_course
     assert hits[1].measured.modality == "metabolomics"
     assert "omicsdi.org/dataset/metabolights_dataset/MTBLS1" in hits[1].url
