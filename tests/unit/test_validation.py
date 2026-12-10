@@ -26,6 +26,7 @@ from hallsim.validation import (
     RedundancyChecker,
     SemanticChecker,
     Severity,
+    TimescaleAdvisor,
     UnitChecker,
     analyze_composability,
 )
@@ -1210,3 +1211,57 @@ def test_an_edge_that_reads_the_path_it_drives_is_flagged():
         {"edge": {"source": "cell/u", "target": "cell/x"}},
     )
     assert not any("feedback by construction" in r.message for r in clean)
+
+
+class _Imported(Process):
+    """A continuous member carrying the clock an importer would record."""
+
+    native_time_seconds: float = 1.0
+    native_time_source: str = "declared"
+
+    def ports_schema(self):
+        return {"x": Port(role=PortRole.EVOLVED, default=1.0)}
+
+    def derivative(self, t, state):
+        return {"x": -state["x"]}
+
+
+def _advice(**members):
+    return TimescaleAdvisor().check(members, {})
+
+
+def test_undeclared_timescales_are_offered_from_the_source_units():
+    """Members with no timescale solve as one group; the units their sources
+    are written in are offered as the values to declare."""
+    (found,) = _advice(
+        hours=_Imported(native_time_seconds=3600.0),
+        days=_Imported(native_time_seconds=86400.0),
+    )
+    assert found.level is Severity.WARNING
+    assert found.category == "scheduling"
+    assert "hours timescale=3600, days timescale=86400" in found.message
+    report = CompositeValidator().validate(
+        {
+            "hours": _Imported(native_time_seconds=3600.0),
+            "days": _Imported(native_time_seconds=86400.0),
+        },
+        {"hours": {"x": "hours/x"}, "days": {"x": "days/x"}},
+    )
+    assert found in report.warnings
+
+
+def test_no_timescale_is_offered_where_the_units_say_nothing():
+    """One shared unit separates nothing, a declared timescale needs no
+    offer, and a unit the importer assumed is not evidence."""
+    assert not _advice(
+        a=_Imported(native_time_seconds=60.0),
+        b=_Imported(native_time_seconds=60.0),
+    )
+    assert not _advice(
+        a=_Imported(native_time_seconds=3600.0, timescale=3600.0),
+        b=_Imported(native_time_seconds=86400.0, timescale=86400.0),
+    )
+    assert not _advice(
+        a=_Imported(native_time_seconds=3600.0),
+        b=_Imported(native_time_seconds=1.0, native_time_source="assumed"),
+    )

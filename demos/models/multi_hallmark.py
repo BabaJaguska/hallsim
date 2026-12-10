@@ -229,6 +229,14 @@ GZ06_DAMAGE_DRIVE_K = GZ06_DAMAGE_GATE.K
 # per-day bulk transcriptomics samples.
 CANONICAL_TIME_SECONDS = 86400.0
 
+# Characteristic timescales, in seconds, that the Scheduler groups on: GZ06's
+# p53 pulses run on hours, DP14's damage and mTOR states on days, and
+# Proctor's ubiquitin-proteasome reactions on seconds. Hours and days fall
+# within one group; Proctor's block is solved as its own.
+GZ06_TIMESCALE_SECONDS = 3600.0
+DP14_TIMESCALE_SECONDS = 86400.0
+PROCTOR07_TIMESCALE_SECONDS = PROCTOR07_NATIVE_TIME_SECONDS
+
 
 def build_multi_hallmark_composite(
     *,
@@ -262,6 +270,7 @@ def build_multi_hallmark_composite(
                 GZ06_PSI_NAME: GZ06_PSI_PUBLISHED,
                 GZ06_ALPHA_X_NAME: GZ06_ALPHA_X_CONTROL,
             },
+            timescale=GZ06_TIMESCALE_SECONDS,
         )
         .reconciled_to(CANONICAL_TIME_SECONDS)
         .with_param_input(GZ06_ALPHA_X_NAME, "alpha_x_in")
@@ -273,6 +282,7 @@ def build_multi_hallmark_composite(
             DP14_MTOR_PHOS_RATE_NAME: DP14_MTOR_PHOS_RATE_DEFAULT,
             DP14_IRRADIATION_RATE_NAME: DP14_IRRADIATION_RATE_DEFAULT,
         },
+        timescale=DP14_TIMESCALE_SECONDS,
     ).reconciled_to(CANONICAL_TIME_SECONDS)
     processes: dict = {
         "dp14": dp14,
@@ -376,6 +386,7 @@ def _add_proteostasis(processes: dict, topology: dict, dp14) -> None:
             name="p07",
             parameters={PROCTOR07_K69_NAME: PROCTOR07_K69_PAPER},
             native_time_seconds=PROCTOR07_NATIVE_TIME_SECONDS,
+            timescale=PROCTOR07_TIMESCALE_SECONDS,
         )
         .reconciled_to(CANONICAL_TIME_SECONDS)
         .with_species_input(PROCTOR07_ROS_NAME)

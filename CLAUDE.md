@@ -130,7 +130,7 @@ The README has the overview. These are the load-bearing rules — break them and
 
 The Scheduler is the only runner; there is no separate `Simulator`. Single-group continuous composites with no events/discrete/adaptive_dt/Strang take a fast path: one `dfx.diffeqsolve` over the whole `t_span`.
 
-**Timescale auto-grouping.** `Composite.auto_groups(max_ratio=100.0)` clusters CONTINUOUS processes by `proc.timescale`. Set `timescale` on processes with very different rates so the Scheduler doesn't force a stiff integrator on all of them.
+**Timescale auto-grouping.** `Composite.auto_groups(max_ratio=100.0)` clusters CONTINUOUS processes by `proc.timescale`. Set `timescale` on processes with very different rates so the Scheduler doesn't force a stiff integrator on all of them. An import declares none, and processes with none solve as one group; validation's `TimescaleAdvisor` then offers each source's time unit as the value to declare.
 
 **Splitting / coupling are independent Scheduler knobs:**
 - `splitting`: `"lie"` (default, O(dt)) vs `"strang"` (symmetric half-step, O(dt²)).

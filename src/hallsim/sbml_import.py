@@ -1421,8 +1421,9 @@ def process_from_sbml(
     name:
         Process name; defaults to ``"biomodel_{model_id}"`` or the filename.
     timescale:
-        Characteristic timescale for multi-rate scheduling. ``None`` uses the
-        model's native time unit.
+        Characteristic timescale for multi-rate scheduling, in seconds.
+        ``None`` leaves it undeclared; composing then names the members
+        with none and offers each source's time unit as a value to declare.
     parameters:
         ``{c_name: value}`` overriding SBML defaults at construction. Every
         constant is auto-populated at its published default first, so this

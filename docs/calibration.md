@@ -554,9 +554,9 @@ the two biological replicates for one condition.
 | 4, 5   | `WI38_…_ETOPOSIDE_D14`            | Etoposide · D14 |
 | 6, 7   | `WI38_…_ETOPOSIDE_RAPAMYCIN_D07`  | Etoposide+rapa · D07 |
 | 8, 9   | `WI38_…_ETOPOSIDE_RAPAMYCIN_D14`  | Etoposide+rapa · D14 |
-| 10, 11 | `WI38_…_RAS_D00`                  | RAS · D00 |
-| 12, 13 | `WI38_…_RAS_D04`                  | RAS · D04 |
-| 14, 15 | `WI38_…_RAS_D07`                  | RAS · D07 |
+| 10, 11 | `WI38_…_RAS_D00`                  | RAS · D00 *(unused)* |
+| 12, 13 | `WI38_…_RAS_D04`                  | RAS · D04 *(unused)* |
+| 14, 15 | `WI38_…_RAS_D07`                  | RAS · D07 *(unused)* |
 | 16, 17 | `WI38_…_RAS_DMOG_D04`             | RAS+DMOG · D04 *(unused)* |
 | 18, 19 | `WI38_…_RAS_DMOG_D07`             | RAS+DMOG · D07 *(unused)* |
 
@@ -566,10 +566,10 @@ the two biological replicates for one condition.
 |---------------|-------------------------------------|------|
 | `DDIS_vs_ctrl` | etoposide D07, D14 **vs** etoposide D00 | **fit** (the only arm in the loss) |
 | `RAPA_vs_ctrl` | etoposide+rapa D07, D14 **vs** etoposide D00 | held-out (rapamycin effect) |
-| `RAS_vs_ctrl` | RAS D04, D07 **vs** RAS D00 | held-out (transfer to a different trigger) |
 
-The RAS + DMOG arm is not used: DMOG is a metabolic perturbation outside
-the composite's scope. Every arm is normalised within itself, to its own
+Neither RAS arm is used: the composite carries no oncogene-specific
+mechanism, and DMOG is a metabolic perturbation outside its scope. Every
+arm is normalised within itself, to its own
 day 0 (`normalization="baseline"`), so the model reproduces `X_t / X_0`
 along each arm; the rapamycin culture's day 0 *is* etoposide D00, since
 rapamycin is not added until day 2, and the drug contrast is recovered by

@@ -34,7 +34,7 @@ from typing import Any
 import networkx as nx
 import pint
 
-from hallsim.process import IDENTITY, Port, PortRole, Process
+from hallsim.process import IDENTITY, Port, PortRole, Process, ProcessKind
 from hallsim.store import (
     as_paths,
     ownership_conflict,
@@ -64,7 +64,8 @@ class ValidationResult:
     """A single finding from the validation layer."""
 
     level: Severity
-    category: str  # "structure", "units", "semantics", "graph", "coupling"
+    # "structure", "units", "scheduling", "semantics", "graph", "coupling"
+    category: str
     message: str
 
     def __str__(self) -> str:
@@ -904,6 +905,51 @@ class ClockChecker:
         ]
 
 
+class TimescaleAdvisor:
+    """Offers a timescale for imported members that declare none.
+
+    The Scheduler separates continuous processes into groups by
+    ``timescale`` and solves members that declare none together, however
+    many states they carry. Where their sources are written in different
+    time units, each unit is offered as a first estimate of how fast its
+    model moves, for the caller to declare or to replace with a measured
+    rate. A unit the importer assumed is not offered.
+    """
+
+    def check(
+        self,
+        processes: dict[str, Process],
+        topology: dict[str, dict[str, str]],
+    ) -> list[ValidationResult]:
+        units = {
+            name: float(proc.native_time_seconds)
+            for name, proc in processes.items()
+            if proc.kind is ProcessKind.CONTINUOUS
+            and proc.timescale is None
+            and getattr(proc, "native_time_seconds", None) is not None
+            and getattr(proc, "native_time_source", "declared") != "assumed"
+        }
+        if len(set(units.values())) < 2:
+            return []
+        shown = ", ".join(
+            f"{name} timescale={seconds:g}"
+            for name, seconds in sorted(units.items(), key=lambda kv: kv[1])
+        )
+        return [
+            ValidationResult(
+                Severity.WARNING,
+                "scheduling",
+                f"{len(units)} imported members declare no timescale, so "
+                f"the Scheduler does not separate them by rate and solves "
+                f"them in one group. Their sources are written in different "
+                f"time units, a first estimate in seconds of how fast each "
+                f"moves -- {shown}. Declare a timescale on each at import, "
+                f"these or measured ones, and members further apart than "
+                f"the grouping ratio are solved in groups of their own.",
+            )
+        ]
+
+
 class CompositeValidator:
     """Orchestrates all validation subsystems.
 
@@ -936,6 +982,7 @@ class CompositeValidator:
         if check_units:
             self.checkers.append(UnitChecker())
             self.checkers.append(ClockChecker())
+            self.checkers.append(TimescaleAdvisor())
         if check_semantics:
             self.checkers.append(SemanticChecker())
         if check_redundancy:
