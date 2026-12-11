@@ -52,11 +52,11 @@ genes with the measured one. One block is printed per condition and day:
 DDIS_vs_ctrl@t7: sign agreement = 100.0% (6/6), Spearman r = +0.257
   observable                    gene        from         Δ_sim·sign      Δ_data  match
   dp14/CDKN1A                   CDKN1A      supplied        +0.8108     +0.5270  OK
-  dp14/SA_beta_gal              GLB1        supplied        +1.2500     +0.0975  OK
-  dp14/FoxO3a                   BNIP3       supplied        +0.0325     +0.1703  OK
-  gz06/x                        DDB2        supplied        +0.3647     +0.2018  OK
-  gz06/y0                       MDM2        supplied        +0.2547     +0.5904  OK
-  p07/MisP                      HSPA1A      supplied        -0.1620     -0.2101  OK
+  dp14/SA_beta_gal              GLB1        supplied        +1.2499     +0.0975  OK
+  dp14/FoxO3a                   BNIP3       supplied        +0.0380     +0.1703  OK
+  gz06/x                        DDB2        supplied        +0.3646     +0.2018  OK
+  gz06/y0                       MDM2        supplied        +0.2534     +0.5904  OK
+  p07/MisP                      HSPA1A      supplied        -0.1752     -0.2101  OK
 ```
 
 `observable` is the model quantity read for each gene, `Δ_sim` and `Δ_data`
@@ -77,7 +77,7 @@ Results go to `outputs/multi_hallmark_calibrate/<timestamp>/`.
 simulate demo multi-hallmark calibrate
 ```
 
-Takes about half an hour on a laptop CPU. It repeats step 2, then fits four
+Takes about ten minutes on a laptop CPU. It repeats step 2, then fits four
 parameters by gradient descent through the ODE solve, for 150 steps, using
 the etoposide condition only. The rapamycin condition is never seen by the
 fit and is scored afterwards.
@@ -88,19 +88,19 @@ the fitted values:
 ```
 [HELD-OUT] RAPA_vs_ctrl
   day 7   gene       measured  model(oob)  model(cal)     |err|oob→cal
-           CDKN1A       +0.156     +0.3529     +0.4586    0.196→0.302
-           GLB1         +0.120     +0.9355     +0.3812    0.815→0.261
-           BNIP3        -0.136     -0.2608     -0.2986    0.124→0.162
-           DDB2         +0.086     +0.2529     +0.4154    0.167→0.329
-           MDM2         +0.298     +0.1826     +0.2847    0.115→0.013
-           HSPA1A       -0.061     -0.3865     -0.3879    0.325→0.327
-           mean|err|                                      0.291→0.232    sign 100→100%  ρ +0.54→+0.54
+           CDKN1A       +0.156     +0.3528     +0.4438    0.196→0.287
+           GLB1         +0.120     +0.9353     +0.3824    0.815→0.262
+           BNIP3        -0.136     -0.2551     -0.2921    0.119→0.156
+           DDB2         +0.086     +0.2523     +0.4032    0.166→0.317
+           MDM2         +0.298     +0.1817     +0.2749    0.116→0.023
+           HSPA1A       -0.061     -0.4005     -0.4019    0.339→0.341
+           mean|err|                                      0.292→0.231    sign 100→100%  ρ +0.54→+0.54
 
 fitted parameters (init → fit):
-  sa_beta_gal_decay        0.15482 →        0.336
-  CDKN1A_transcr          0.085218 →      0.13665
-  mdm2_degradation             0.8 →      0.72075
-  dna_repair               0.32572 →      0.26646
+  sa_beta_gal_decay        0.15482 →      0.33598
+  CDKN1A_transcr          0.085218 →      0.13705
+  mdm2_degradation             0.8 →      0.71543
+  dna_repair               0.32572 →       0.2748
 ```
 
 `model(oob)` is the composite at its published parameter values and

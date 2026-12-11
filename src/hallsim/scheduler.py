@@ -21,22 +21,24 @@ Example
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
-import re
 import math
+import operator
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from collections import OrderedDict
 from functools import cached_property
-from typing import Any
+from typing import Any, NamedTuple
 
 log = logging.getLogger(__name__)
 
 import diffrax as dfx
 import equinox as eqx
+import equinox.internal as eqxi
 import jax
 import jax.numpy as jnp
 from jax.interpreters import ad
@@ -44,10 +46,11 @@ import numpy as np
 
 from hallsim.composite import SLICE_RUNS_MAX, Composite, _runs_of
 from hallsim.store import as_paths, read_write_paths
-from hallsim.tracing import is_traced
+from hallsim.tracing import checks_as_nan, is_traced
 from hallsim.config import (
     ADAPTIVE_CHECKPOINTS,
     CHECKPOINT_MEMORY_BUDGET,
+    CHECKPOINT_STEP_HEADROOM,
     DEFAULT_ATOL,
     DEFAULT_BATCH_CHUNK,
     DEFAULT_NEWTON_ATOL,
@@ -194,6 +197,67 @@ def _step_collapsed(result, num_steps, num_rejected):
     )
 
 
+class SolveFailed(RuntimeError):
+    """A group did not solve. ``group`` names it; ``collapsed`` says its
+    step size collapsed, which no other solver setting integrates past."""
+
+    def __init__(self, message: str, group: str, collapsed: bool):
+        super().__init__(message)
+        self.group = group
+        self.collapsed = collapsed
+
+
+class _Tally(NamedTuple):
+    """Per-group record of the solves a run has made, carried through a
+    compiled loop. A group keeps the first result that failed, and whether
+    that solve collapsed its step size, whatever its later solves return."""
+
+    steps: Any
+    rejected: Any
+    results: tuple
+    collapsed: Any
+
+    @classmethod
+    def empty(cls, n_groups: int) -> "_Tally":
+        return cls(
+            jnp.zeros((n_groups,), jnp.int64),
+            jnp.zeros((n_groups,), jnp.int64),
+            tuple(dfx.RESULTS.successful for _ in range(n_groups)),
+            jnp.zeros((n_groups,), bool),
+        )
+
+    def add(self, gi: int, n_steps, n_rejected, result) -> "_Tally":
+        held = self.results[gi]
+        first = held == dfx.RESULTS.successful
+        return _Tally(
+            self.steps.at[gi].add(n_steps),
+            self.rejected.at[gi].add(n_rejected),
+            self.results[:gi]
+            + (dfx.RESULTS.where(first, result, held),)
+            + self.results[gi + 1 :],
+            self.collapsed.at[gi].set(
+                self.collapsed[gi]
+                | (first & _step_collapsed(result, n_steps, n_rejected))
+            ),
+        )
+
+    def failed(self):
+        """Has any group failed? False, not an array, with no groups."""
+        return functools.reduce(
+            operator.or_,
+            (r != dfx.RESULTS.successful for r in self.results),
+            False,
+        )
+
+    def stats(self, gi: int) -> dict:
+        return {
+            "num_solver_steps": self.steps[gi],
+            "num_rejected_steps": self.rejected[gi],
+            "result": self.results[gi],
+            "step_collapsed": self.collapsed[gi],
+        }
+
+
 def _worst_state(ys: jnp.ndarray):
     """``(index, magnitude, any_nonfinite)`` for the largest ``|state|``,
     non-finite ranking above everything. Reduces every leading axis, so it
@@ -253,6 +317,10 @@ class GroupIntegrator:
     #: A lockstep group's step count over its window, which is also its
     #: ``max_steps``; ``None`` for an error-controlled group.
     lockstep_steps: int | None = None
+    #: Checkpoints an error-controlled group's reverse pass stores, sized
+    #: from the steps an eager solve of it took; ``None`` is
+    #: ``ADAPTIVE_CHECKPOINTS``.
+    checkpoints: int | None = None
 
 
 @dataclass(frozen=True)
@@ -292,6 +360,8 @@ class RunPlan:
     core: Any
     state_shape: tuple[int, ...]
     state_dtype: Any
+    #: Where this plan's eager runs record the steps each group took.
+    steps_key: Any = None
 
     def __repr__(self) -> str:
         path = "fast" if self.fast else ("scan" if self.core else "eager")
@@ -779,10 +849,13 @@ class Scheduler:
         half-steps, O(macro_dt²)).
     throw:
         If ``True`` (default), a group that does not return
-        ``RESULTS.successful`` raises a labelled error via ``eqx.error_if``
-        (works under JIT/grad). ``False`` records the code in
-        ``result.stats[group]['result']`` instead — the path for diagnosing a
-        non-converging composite.
+        ``RESULTS.successful`` raises: :class:`SolveFailed` from a run
+        called eagerly, and from inside a caller's own ``jit``/``grad`` a
+        runtime check baked into the trajectory, which keeps the caller's
+        program out of the persistent compilation cache. ``False`` records
+        the code in ``result.stats[group]['result']`` instead — the path
+        for diagnosing a non-converging composite, and for a traced run
+        that should be cached: branch on ``result.ok``.
     progress:
         tqdm bar over macro steps. Default ``False``: the Python-side update
         is a side effect that interferes with ``vmap`` over batched runs.
@@ -979,6 +1052,10 @@ class Scheduler:
         # structure. A traced run cannot measure its own, so it reads this;
         # an eager run always measures its own and refreshes it.
         self._eager_verdict: dict[Any, dict[str, GroupIntegrator]] = {}
+        # Checkpoints per group, sized from the steps an eager solve of it
+        # took, per structure and window. A traced run cannot count its own
+        # steps, so its reverse pass is sized from this.
+        self._checkpoint_counts: dict[Any, dict[str, int]] = {}
         # Compiled continuous cores by structure. Not an optimization: an
         # unjitted run re-traces its scan of N diffeqsolve bodies every call.
         self._warned_save_res = False
@@ -1107,14 +1184,11 @@ class Scheduler:
                 result = self._execute(
                     plan, params_from=composite, rng_key=rng_key
                 )
-            except eqx.EquinoxRuntimeError as exc:
-                head = str(exc).splitlines()[0]
-                match = re.search(r"group '([^']+)'", str(exc))
-                failed = [match.group(1)] if match else None
+            except SolveFailed as exc:
                 # A collapsed step size is a singularity, not stiffness: the
                 # next rung would step across it and call that a solve.
-                if STEP_COLLAPSE in str(exc) or not self._promote_failed(
-                    plan, composite, macro_dt, head, failed
+                if exc.collapsed or not self._promote_failed(
+                    plan, composite, macro_dt, str(exc), [exc.group]
                 ):
                     raise
             else:
@@ -1150,11 +1224,8 @@ class Scheduler:
         for g in failed:
             st = result.stats[g]
             bad = st["result"] != dfx.RESULTS.successful
-            collapsed = _step_collapsed(
-                st["result"], st["num_solver_steps"], st["num_rejected_steps"]
-            )
             if plan.integrators[g].stiff or not bool(
-                jnp.all(~bad | collapsed)
+                jnp.all(~bad | st["step_collapsed"])
             ):
                 keep.append(g)
                 continue
@@ -1475,6 +1546,20 @@ class Scheduler:
         integrators = self._lockstep_budget(
             integrators, (t1 - t0) if fast_path_eligible else macro_dt
         )
+        steps_key = (
+            None
+            if is_traced(t0, t1)
+            else (
+                self._integrator_signature(composite, groups, state, macro_dt),
+                float(t0),
+                float(t1),
+                fast_path_eligible,
+            )
+        )
+        # Only a traced run has a reverse pass to size; an eager one keeps
+        # the plan it measured with, and so its compiled program.
+        if is_traced(*jax.tree_util.tree_leaves((composite, state))):
+            integrators = self._checkpoint_budget(integrators, steps_key)
         # Scan path: a statically-known macro-step count, so the whole
         # multi-group run is one lax.scan — bounded compile, reverse-mode
         # memory flat in macro-step count.
@@ -1535,6 +1620,7 @@ class Scheduler:
             core=core,
             state_shape=tuple(state.shape),
             state_dtype=state.dtype,
+            steps_key=steps_key,
         )
 
     def _execute(
@@ -1604,6 +1690,7 @@ class Scheduler:
                     event_procs=event_procs,
                 )
             ts, ys, dyn = core(composite, state, rng_key)
+            self._note_steps(plan.steps_key, dyn)
             compiled_events = dyn.pop("_events", None)
             events = []
             if compiled_events is not None:
@@ -1664,6 +1751,7 @@ class Scheduler:
                 }
                 for g, values in dyn.items()
             }
+            ys = self._guard(ys, stats, integrators, keys)
             return SchedulerResult(
                 ts=ts,
                 ys=ys,
@@ -1720,14 +1808,12 @@ class Scheduler:
         last_save_t = t0
         events: list[EventRecord] = []
 
-        # Carries the latest RESULTS code so a non-converging composite stays
-        # inspectable through the API under throw=False.
+        # Carries each group's first failed RESULTS code so a non-converging
+        # composite stays inspectable through the API under throw=False.
         stats: dict[str, Any] = {
             gname: {
                 "num_macro_steps": 0,
-                "num_solver_steps": 0,
-                "num_rejected_steps": 0,
-                "result": dfx.RESULTS.successful,
+                **_Tally.empty(1).stats(0),
                 "solver": type(integrators[gname].solver).__name__,
                 "stiff": integrators[gname].stiff,
             }
@@ -1744,9 +1830,17 @@ class Scheduler:
         def _record(gname: str, diag) -> None:
             result, n_steps, n_rej = diag
             st = stats[gname]
-            st["num_solver_steps"] = st["num_solver_steps"] + n_steps
-            st["num_rejected_steps"] = st["num_rejected_steps"] + n_rej
-            st["result"] = result
+            tally = _Tally(
+                jnp.asarray(st["num_solver_steps"])[None],
+                jnp.asarray(st["num_rejected_steps"])[None],
+                (st["result"],),
+                jnp.asarray(st["step_collapsed"])[None],
+            ).add(0, n_steps, n_rej, result)
+            st.update(tally.stats(0))
+            # A concrete failure stops the loop here; a traced one is
+            # guarded once, on the trajectory this lane returns.
+            if not is_traced(*tally):
+                self._guard(state, {gname: st}, integrators, keys)
 
         n_macro = int((t1 - t0) / macro_dt) + 1
         pbar = None
@@ -1991,7 +2085,9 @@ class Scheduler:
 
         ts = jnp.array(trajectory_ts)
         ys = jnp.stack(trajectory_snapshots)
-        ys = composite.materialize_assigned(ts, ys)
+        ys = self._guard(
+            composite.materialize_assigned(ts, ys), stats, integrators, keys
+        )
 
         return SchedulerResult(
             ts=ts,
@@ -2048,7 +2144,11 @@ class Scheduler:
                 type(integrators[g].solver).__name__ for g in sorted(groups)
             ),
             tuple(
-                (bool(integrators[g].stiff), integrators[g].max_steps)
+                (
+                    bool(integrators[g].stiff),
+                    integrators[g].max_steps,
+                    integrators[g].checkpoints,
+                )
                 for g in sorted(groups)
             ),
             tuple(state.shape),
@@ -2126,7 +2226,6 @@ class Scheduler:
                     adjoint,
                     dfx.SaveAt(ts=save_ts),
                     group_name=gname,
-                    keys=keys,
                     jump_ts=jump_ts,
                     grid_saves=on_grid,
                 )
@@ -2139,11 +2238,14 @@ class Scheduler:
                     {
                         gname: {
                             "num_macro_steps": 1,
-                            "num_solver_steps": sol.stats.get("num_steps"),
-                            "num_rejected_steps": sol.stats.get(
-                                "num_rejected_steps", 0
-                            ),
-                            "result": sol.result,
+                            **_Tally.empty(1)
+                            .add(
+                                0,
+                                sol.stats["num_steps"],
+                                sol.stats["num_rejected_steps"],
+                                sol.result,
+                            )
+                            .stats(0),
                         }
                     },
                 )
@@ -2471,9 +2573,6 @@ class Scheduler:
         dt0_init = self._initial_steps(
             group_rhs, write_idxs, integrators, state, t0
         )
-        steps_init = jnp.zeros((len(group_rhs),), dtype=jnp.int64)
-        rej_init = jnp.zeros((len(group_rhs),), dtype=jnp.int64)
-        res_init = tuple(dfx.RESULTS.successful for _ in range(len(group_rhs)))
         was_init = jnp.zeros((len(event_info),), dtype=bool)
         event_times_init = jnp.zeros(
             (n_macro, len(event_info)), dtype=state.dtype
@@ -2487,9 +2586,7 @@ class Scheduler:
             (
                 st,
                 dt0h,
-                steps,
-                rej,
-                res,
+                tally,
                 was_active,
                 event_times,
                 event_fired,
@@ -2511,9 +2608,7 @@ class Scheduler:
                     jump_ts,
                 )
                 next_dt.append(last_dt)
-                steps = steps.at[gi].add(n_steps)
-                rej = rej.at[gi].add(n_rej)
-                res = res[:gi] + (result,) + res[gi + 1 :]
+                tally = tally.add(gi, n_steps, n_rej, result)
 
             for di, (_, proc, read_pairs, write_pairs) in enumerate(
                 discrete_info
@@ -2551,9 +2646,7 @@ class Scheduler:
                         if next_dt
                         else jnp.zeros((0,), dtype=state.dtype)
                     ),
-                    steps,
-                    rej,
-                    res,
+                    tally,
                     was_active,
                     event_times,
                     event_fired,
@@ -2565,37 +2658,30 @@ class Scheduler:
         init = (
             state,
             dt0_init,
-            steps_init,
-            rej_init,
-            res_init,
+            _Tally.empty(len(group_rhs)),
             was_init,
             event_times_init,
             event_fired_init,
             event_deltas_init,
         )
         final, snapshots = jax.lax.scan(
-            body, init, (t_starts, t_ends, jnp.arange(n_macro))
+            self._until_failure(body, lambda carry: carry[0]),
+            init,
+            (t_starts, t_ends, jnp.arange(n_macro)),
         )
         all_ts = jnp.concatenate((jnp.asarray([t0]), t_ends))
         ys = jnp.concatenate((state[None], snapshots), axis=0)
         (
             _,
             _,
-            steps,
-            rej,
-            results,
+            tally,
             _,
             event_times,
             event_fired,
             event_deltas,
         ) = final
         stats = {
-            gname: {
-                "num_macro_steps": n_macro,
-                "num_solver_steps": steps[i],
-                "num_rejected_steps": rej[i],
-                "result": results[i],
-            }
+            gname: {"num_macro_steps": n_macro, **tally.stats(i)}
             for i, (gname, _) in enumerate(group_rhs)
         }
         if event_info:
@@ -2709,15 +2795,24 @@ class Scheduler:
         # the sample doubles as interpolated coupling's representation.
         # Dropping the left endpoint (it repeats the previous window's end)
         # decouples output resolution from the coupling cadence.
-        if strang or not save_dt or save_dt >= macro_dt:
+        if not save_dt or save_dt >= macro_dt:
             base_out = 1
         else:
             base_out = max(1, int(round(macro_dt / save_dt)))
         n_save = base_out + 1
         if interp:
             n_save = max(n_save, self.coupling_interp_points)
-        n_out = 1 if strang else n_save - 1
+        n_out = n_save - 1
         save_frac = jnp.linspace(0.0, 1.0, n_save)
+        # A Strang window is two half-window solves per group, so each save
+        # belongs to the half it falls in, as a fraction of that half. A
+        # half with no save of its own still ends on one: its last state.
+        out_frac_np = np.linspace(0.0, 1.0, n_save)[1:]
+        n_first = int(np.sum(out_frac_np <= 0.5 + 1e-12))
+        first_frac = np.minimum(2.0 * out_frac_np[:n_first], 1.0)
+        if n_first == 0 or first_frac[-1] < 1.0:
+            first_frac = np.append(first_frac, 1.0)
+        half_fracs = (first_frac, 2.0 * out_frac_np[n_first:] - 1.0)
         # Lockstep groups whose saves all fall on their step grid in every
         # window: a span that is not a whole number of windows ends in a
         # short one, whose saves move off it.
@@ -2733,13 +2828,22 @@ class Scheduler:
             for g, integ in integrators.items()
             if integ.lockstep_steps is not None
         }
+        half_grid_saves = {
+            g: whole
+            and all(
+                _on_step_grid(
+                    f * macro_dt / 2.0, macro_dt / 2.0, self._fixed_step(g)
+                )
+                for frac in half_fracs
+                for f in frac
+            )
+            for g, integ in integrators.items()
+            if integ.lockstep_steps is not None
+        }
 
         dt0_init = self._initial_steps(
             group_rhs, write_idxs, integrators, state, t0
         )
-        steps_init = jnp.zeros((n_groups,), jnp.int64)
-        rej_init = jnp.zeros((n_groups,), jnp.int64)
-        res_init = tuple(dfx.RESULTS.successful for _ in range(n_groups))
 
         def solve_dense(gi, st, t_a, t_b, dt0hi, fill):
             g, rhs = group_rhs[gi]
@@ -2757,7 +2861,6 @@ class Scheduler:
                 fill=fill,
                 dt0_hint=dt0hi,
                 group_name=g,
-                keys=keys,
                 jump_ts=jump_ts,
                 grid_saves=grid_saves.get(g, False),
             )
@@ -2772,13 +2875,45 @@ class Scheduler:
                 sol.result,
             )
 
+        def solve_half(gi, st, t_a, t_b, dt0hi, frac):
+            """One group over one half of a Strang window, saved at
+            ``frac`` of the half; the last save is the half's end."""
+            g, rhs = group_rhs[gi]
+            sol, saved = self._reduced_solve(
+                rhs,
+                st,
+                write_idxs[gi],
+                t_a,
+                t_b,
+                integrators[g],
+                adjoint,
+                (
+                    dfx.SaveAt(t1=True)
+                    if len(frac) == 1
+                    else dfx.SaveAt(ts=t_a + jnp.asarray(frac) * (t_b - t_a))
+                ),
+                dt0_hint=dt0hi,
+                group_name=g,
+                jump_ts=jump_ts,
+                grid_saves=(
+                    None if len(frac) == 1 else half_grid_saves.get(g, False)
+                ),
+            )
+            ld = (t_b - t_a) / jnp.maximum(sol.stats["num_steps"], 1)
+            return (
+                saved[-1],
+                sol.ys,
+                ld,
+                sol.stats["num_steps"],
+                sol.stats["num_rejected_steps"],
+                sol.result,
+            )
+
         def body(carry, t_start):
             (
                 st,
                 dt0h,
-                steps,
-                rej,
-                res,
+                tally,
                 rng,
                 stochastic_event_count,
                 stochastic_capped,
@@ -2788,40 +2923,20 @@ class Scheduler:
 
             if strang:
                 t_mid = t_start + (t_next - t_start) / 2.0
+                traj = jnp.broadcast_to(st, (n_out,) + st.shape)
                 for gi in range(n_groups):
-                    g, rhs = group_rhs[gi]
-                    st, _, r, ns, nr = self._group_step(
-                        rhs,
-                        st,
-                        write_idxs[gi],
-                        t_start,
-                        t_mid,
-                        integrators[g],
-                        adjoint,
-                        g,
-                        dt0h[gi],
-                        jump_ts,
+                    st, gy, _, ns, nr, r = solve_half(
+                        gi, st, t_start, t_mid, dt0h[gi], half_fracs[0]
                     )
-                    steps, rej = steps.at[gi].add(ns), rej.at[gi].add(nr)
-                    res = res[:gi] + (r,) + res[gi + 1 :]
+                    traj = traj.at[:n_first, write_idxs[gi]].set(gy[:n_first])
+                    tally = tally.add(gi, ns, nr, r)
                 for gi in range(n_groups - 1, -1, -1):
-                    g, rhs = group_rhs[gi]
-                    st, ld, r, ns, nr = self._group_step(
-                        rhs,
-                        st,
-                        write_idxs[gi],
-                        t_mid,
-                        t_next,
-                        integrators[g],
-                        adjoint,
-                        g,
-                        dt0h[gi],
-                        jump_ts,
+                    st, gy, ld, ns, nr, r = solve_half(
+                        gi, st, t_mid, t_next, dt0h[gi], half_fracs[1]
                     )
-                    steps, rej = steps.at[gi].add(ns), rej.at[gi].add(nr)
-                    res = res[:gi] + (r,) + res[gi + 1 :]
+                    traj = traj.at[n_first:, write_idxs[gi]].set(gy)
+                    tally = tally.add(gi, ns, nr, r)
                     dt0_next[gi] = ld
-                traj = st[None]
             else:
                 traj = jnp.broadcast_to(st, (n_out,) + st.shape)
                 # Every group solved this window, not just the previous one:
@@ -2859,8 +2974,7 @@ class Scheduler:
                         )
                         w = write_idxs[gi]
                         traj = traj.at[:, w].set(gy[1:])
-                        steps, rej = steps.at[gi].add(ns), rej.at[gi].add(nr)
-                        res = res[:gi] + (r,) + res[gi + 1 :]
+                        tally = tally.add(gi, ns, nr, r)
                         dt0_next[gi] = ld
                         solved.append((w, gy))
                     last = solved
@@ -2923,9 +3037,7 @@ class Scheduler:
                     if n_groups
                     else jnp.zeros((0,), dtype=st.dtype)
                 ),
-                steps,
-                rej,
-                res,
+                tally,
                 rng,
                 stochastic_event_count,
                 stochastic_capped,
@@ -2935,9 +3047,7 @@ class Scheduler:
         init = (
             state,
             dt0_init,
-            steps_init,
-            rej_init,
-            res_init,
+            _Tally.empty(n_groups),
             jax.random.PRNGKey(0) if rng_key is None else rng_key,
             stochastic_event_count,
             stochastic_capped,
@@ -2945,17 +3055,24 @@ class Scheduler:
         (
             final_state,
             _,
-            steps_tot,
-            rej_tot,
-            res_final,
+            tally,
             _,
             event_count,
             event_cap_hit,
-        ), ys_stack = jax.lax.scan(body, init, t_starts)
+        ), ys_stack = jax.lax.scan(
+            self._until_failure(
+                body,
+                lambda carry: jnp.broadcast_to(
+                    carry[0], (n_out,) + carry[0].shape
+                ),
+            ),
+            init,
+            t_starts,
+        )
 
         # y0, then each window's n_out fresh samples; flatten window into time.
         step_len = jnp.minimum(t_starts + macro_dt, t1) - t_starts
-        out_frac = jnp.asarray([1.0]) if strang else save_frac[1:]
+        out_frac = save_frac[1:]
         sub_ts = t_starts[:, None] + out_frac[None, :] * step_len[:, None]
         all_ts = jnp.concatenate([jnp.asarray([t0]), sub_ts.reshape(-1)])
         all_ys = jnp.concatenate(
@@ -2975,9 +3092,7 @@ class Scheduler:
         stats = {
             g: {
                 "num_macro_steps": n_macro * (2 if strang else 1),
-                "num_solver_steps": steps_tot[gi],
-                "num_rejected_steps": rej_tot[gi],
-                "result": res_final[gi],
+                **tally.stats(gi),
             }
             for gi, (g, _) in enumerate(group_rhs)
         }
@@ -3055,6 +3170,42 @@ class Scheduler:
             if isinstance(integ.controller, dfx.ConstantStepSize):
                 n = _lockstep_steps(float(window), self._fixed_step(g))
                 integ = replace(integ, max_steps=n, lockstep_steps=n)
+            out[g] = integ
+        return out
+
+    def _note_steps(self, key, stats: dict) -> None:
+        """Size each group's checkpoints from the steps one solve of it took
+        in an eager run: its count on the fast path, its mean per macro
+        window elsewhere. A solve that outruns what the group stores raises
+        it to ``CHECKPOINT_STEP_HEADROOM`` times its steps; one within it
+        changes nothing, so the plan and the programs compiled from it
+        stay. A traced run records nothing."""
+        if key is None:
+            return
+        for g, st in stats.items():
+            n = st.get("num_solver_steps") if isinstance(st, dict) else None
+            if n is None or is_traced(n):
+                continue
+            windows = max(int(st.get("num_macro_steps", 1)), 1)
+            per_solve = -(-int(np.max(np.asarray(n))) // windows)
+            stored = self._checkpoint_counts.setdefault(key, {})
+            if per_solve > stored.get(g, ADAPTIVE_CHECKPOINTS):
+                stored[g] = CHECKPOINT_STEP_HEADROOM * per_solve
+
+    def _checkpoint_budget(self, integrators: dict, key) -> dict:
+        """``integrators`` with each error-controlled group that an eager
+        solve showed to outrun ``ADAPTIVE_CHECKPOINTS`` given the count
+        :meth:`_note_steps` sized for it, so its reverse pass stores every
+        step instead of recomputing between a few. A group never measured,
+        or measured shorter, keeps the default."""
+        stored = self._checkpoint_counts.get(key)
+        if not stored:
+            return integrators
+        out = {}
+        for g, integ in integrators.items():
+            n = stored.get(g)
+            if n and not isinstance(integ.controller, dfx.ConstantStepSize):
+                integ = replace(integ, checkpoints=n)
             out[g] = integ
         return out
 
@@ -3455,13 +3606,12 @@ class Scheduler:
         fill=None,
         dt0_hint=None,
         group_name: str = "",
-        keys: list[str] | None = None,
         jump_ts=None,
         grid_saves: bool | None = None,
     ):
         """Solve one group over ``own`` and scatter the saved states back to
         full width. Returns ``(sol, saved)`` — ``sol.ys`` is the group's own
-        states (what interpolated coupling passes on), ``saved`` the guarded
+        states (what interpolated coupling passes on), ``saved`` the
         full-width trajectory.
 
         The single solve site: every path (fast, scan, Strang, eager,
@@ -3503,37 +3653,44 @@ class Scheduler:
             # An error-controlled group's step count is unknown here, and
             # a schedule spread over its step bound costs twice on a short
             # solve; it stores a fixed number of steps and recomputes past
-            # them.
+            # them, or the count its plan sized from an eager solve.
             if adjoint is self.adjoint and not self._adjoint_explicit:
                 adjoint = dfx.RecursiveCheckpointAdjoint(
                     checkpoints=self._checkpoints(
-                        ADAPTIVE_CHECKPOINTS, own_state, saveat
+                        integ.checkpoints or ADAPTIVE_CHECKPOINTS,
+                        own_state,
+                        saveat,
                     )
                 )
-        # throw=False so a failed solve returns its RESULTS code rather than
-        # crashing opaquely; _guard_result decides what to do with it.
-        sol = dfx.diffeqsolve(
-            dfx.ODETerm(
-                _reduced(
-                    rhs_fn,
-                    own,
-                    fill if fill is not None else _FrozenFill(state_vec),
-                    state_vec.shape[-1],
-                )
-            ),
-            solver,
-            t0=t0,
-            t1=t1,
-            dt0=None if dt0_base is None else jnp.minimum(dt0_base, t1 - t0),
-            y0=own_state,
-            saveat=saveat,
-            stepsize_controller=self._controller_with_jumps(
-                integ.controller, jump_ts
-            ),
-            adjoint=adjoint,
-            max_steps=integ.max_steps or self.max_steps,
-            throw=False,
-        )
+        # Nothing in the solve raises: a failure is its RESULTS code, which
+        # _guard reads where the run's output leaves the compiled program.
+        with checks_as_nan():
+            sol = dfx.diffeqsolve(
+                dfx.ODETerm(
+                    _reduced(
+                        rhs_fn,
+                        own,
+                        fill if fill is not None else _FrozenFill(state_vec),
+                        state_vec.shape[-1],
+                    )
+                ),
+                solver,
+                t0=t0,
+                t1=t1,
+                dt0=(
+                    None
+                    if dt0_base is None
+                    else jnp.minimum(dt0_base, t1 - t0)
+                ),
+                y0=own_state,
+                saveat=saveat,
+                stepsize_controller=self._controller_with_jumps(
+                    integ.controller, jump_ts
+                ),
+                adjoint=adjoint,
+                max_steps=integ.max_steps or self.max_steps,
+                throw=False,
+            )
         saved = (
             jnp.broadcast_to(
                 state_vec, sol.ys.shape[:-1] + state_vec.shape[-1:]
@@ -3541,9 +3698,7 @@ class Scheduler:
             .at[..., own]
             .set(sol.ys)
         )
-        return sol, self._guard_result(
-            saved, sol.result, group_name, integ, keys, sol.stats
-        )
+        return sol, saved
 
     def _initial_step(self, rhs_fn, state_vec, own, t0, integ):
         """A group's first step at its launch state: Hairer's estimate from
@@ -3715,52 +3870,92 @@ class Scheduler:
 
         return final_vec, last_dt, diag
 
-    def _guard_result(
-        self, value, result, group_name: str, integ, keys=None, stats=None
-    ):
-        """On a failed solve (when ``self.throw``) raise a labelled error
-        naming the failure kind and worst state.
+    def _until_failure(self, body, idle):
+        """``body`` as a scan step that does nothing once a group has
+        failed, emitting ``idle(carry)`` in its place.
 
-        ``eqx.branched_error_if`` bakes the check into ``value``, so the
-        raise fires eagerly and under JIT/grad alike, and a step-size
-        collapse is named as one in both; ``throw=False`` sends the
-        ``RESULTS`` code to stats instead. The detailed report is eager-path
-        only — an in-graph callback cannot pay for itself, since ``vmap``
-        turns the gating ``lax.cond`` into a select that fires once per batch
-        member regardless. Traced runs read :attr:`SchedulerResult.ok`.
+        Only when the run raises on failure: nothing past the first failed
+        solve is kept then, and every later window would spend its whole
+        step budget on a state that is already lost. ``throw=False`` runs
+        on, since its trajectory is what the caller reads. In a batch one
+        failed member stops them all.
+        """
+        if not self.throw:
+            return body
+
+        def step(carry, x):
+            failed = next(c for c in carry if isinstance(c, _Tally)).failed()
+            if failed is False:
+                return body(carry, x)
+            return jax.lax.cond(
+                eqxi.unvmap_any(failed),
+                lambda: (carry, idle(carry)),
+                lambda: body(carry, x),
+            )
+
+        return step
+
+    def _guard(self, value, stats, integrators, keys):
+        """``value``, unless a group failed and ``self.throw``: then a
+        labelled error naming the group and the kind of failure.
+
+        Called where a run's output leaves the Scheduler's own compiled
+        program, never inside it: a raise from compiled code is a host
+        callback, and XLA's persistent cache stores no program that holds
+        one. Concrete results raise :class:`SolveFailed` from Python.
+        Traced ones are part of a caller's program, and the check is baked
+        into ``value`` with ``eqx.branched_error_if``, which keeps that
+        program out of the cache; ``throw=False`` and
+        :attr:`SchedulerResult.ok` keep it in.
         """
         if not self.throw:
             return value
-        solver = type(integ.solver).__name__
-        stiff = bool(integ.stiff)
-        failed = result != dfx.RESULTS.successful
-        stats = stats or {}
-        # Measured on the explicit rung only; an implicit solve also counts
-        # failed Newton iterations as rejections.
-        collapsed = (not stiff) & _step_collapsed(
-            result,
-            stats.get("num_steps", 0),
-            stats.get("num_rejected_steps", 0),
-        )
-
-        if not isinstance(failed, jax.core.Tracer) and bool(failed):
-            idx, mag, nonfinite = _worst_state(value)
-            i = int(idx)
-            wname = (
-                keys[i]
-                if (keys is not None and 0 <= i < len(keys))
-                else f"state#{i}"
+        solved = [
+            (g, st, integrators[g])
+            for g, st in stats.items()
+            if isinstance(st, dict) and "step_collapsed" in st
+        ]
+        if not solved:
+            return value
+        failed, collapsed = [], []
+        for _, st, integ in solved:
+            bad = st["result"] != dfx.RESULTS.successful
+            failed.append(jnp.any(bad))
+            # Measured on the explicit rung only; an implicit solve also
+            # counts failed Newton iterations as rejections.
+            collapsed.append(
+                (not integ.stiff) & jnp.all(~bad | st["step_collapsed"])
             )
+        reasons = [
+            reason
+            for g, _, integ in solved
+            for reason in self._failure_reasons(g, integ)
+        ]
+        if is_traced(*failed, *collapsed):
+            first = jnp.argmax(jnp.stack(failed))
+            return eqx.branched_error_if(
+                value,
+                jnp.any(jnp.stack(failed)),
+                2 * first + jnp.stack(collapsed)[first],
+                reasons,
+            )
+        for i, (g, st, integ) in enumerate(solved):
+            if not bool(failed[i]):
+                continue
+            idx, mag, nonfinite = _worst_state(value)
+            idx = int(idx)
             kind = (
                 f"{STEP_COLLAPSE} — nearly every step was rejected, so the "
                 "solution blows up in finite time (a pole in a rate law, a "
                 "runaway feedback); find the state that diverges, no solver "
                 "setting integrates past it"
-                if bool(collapsed)
+                if bool(collapsed[i])
                 else (
                     "max_steps_reached — the stiff solve ran out of steps; "
                     "raise Scheduler(max_steps=…) or reduce the group's stiffness"
-                    if bool(result == dfx.RESULTS.max_steps_reached)
+                    if bool(
+                        jnp.any(st["result"] == dfx.RESULTS.max_steps_reached)
+                    )
                     else "stiff/implicit-Newton divergence — the state got too "
                     "stiff for the implicit step (a fast mode; find the parameter "
                     "driving it)"
@@ -3769,20 +3964,33 @@ class Scheduler:
             log.error(
                 "Scheduler SOLVE FAILED — group=%r solver=%s stiff=%s: %s. "
                 "worst state=%s (|y|=%.3g)  any_nonfinite=%s",
-                group_name,
-                solver,
-                stiff,
+                g,
+                type(integ.solver).__name__,
+                bool(integ.stiff),
                 kind,
-                wname,
+                (
+                    keys[idx]
+                    if keys is not None and 0 <= idx < len(keys)
+                    else f"state#{idx}"
+                ),
                 float(mag),
                 bool(nonfinite),
             )
+            raise SolveFailed(
+                reasons[2 * i + int(collapsed[i])], g, bool(collapsed[i])
+            )
+        return value
 
+    @staticmethod
+    def _failure_reasons(group_name: str, integ) -> tuple[str, str]:
+        """What a failed group's error says: plainly, and when its step
+        size collapsed."""
         head = (
-            f"Scheduler: group {group_name!r} did not solve (solver={solver}, "
-            f"stiff={stiff})"
+            f"Scheduler: group {group_name!r} did not solve "
+            f"(solver={type(integ.solver).__name__}, "
+            f"stiff={bool(integ.stiff)})"
         )
-        reasons = [
+        return (
             f"{head} — inspect result.ok / result.stats['diagnosis'] "
             "(run with throw=False) for the RESULTS kind and worst state.",
             f"{head}: {STEP_COLLAPSE}, nearly every step was rejected. The "
@@ -3790,9 +3998,6 @@ class Scheduler:
             "pole in a rate law, a runaway feedback), which no solver "
             "integrates past — run with throw=False and read the saved "
             "trajectory for the state that diverges.",
-        ]
-        return eqx.branched_error_if(
-            value, failed, jnp.where(collapsed, 1, 0), reasons
         )
 
     def _solve_group_interpolated(

@@ -946,6 +946,83 @@ class TestAdjointSelection:
         with pytest.raises(TypeError, match="custom_vjp"):
             jax.jvp(lambda r: self._loss(sched, r), (1.0,), (1.0,))
 
+    def test_a_long_solve_sizes_its_checkpoints_from_an_eager_run(
+        self, monkeypatch
+    ):
+        """An error-controlled group stores ``ADAPTIVE_CHECKPOINTS`` until an
+        eager solve of it has taken more steps than that; the gradient that
+        follows stores a multiple of the steps taken, so its reverse pass
+        does not recompute the forward one between a few checkpoints. A
+        short solve keeps the default, and the gradient is the same either
+        way."""
+        import hallsim.scheduler as scheduler_module
+        from hallsim.config import (
+            ADAPTIVE_CHECKPOINTS,
+            CHECKPOINT_STEP_HEADROOM,
+        )
+
+        class _Spin(Process):
+            rate: float = 1.0
+
+            def ports_schema(self):
+                return {
+                    "x": Port(role=PortRole.EVOLVED, default=1.0),
+                    "y": Port(role=PortRole.EVOLVED, default=0.0),
+                }
+
+            def derivative(self, t, state):
+                return {
+                    "x": -self.rate * state["y"],
+                    "y": self.rate * state["x"],
+                }
+
+        comp = Composite(
+            processes={"s": _Spin()},
+            topology={"s": {"x": "s/x", "y": "s/y"}},
+            semantic_validation=False,
+        )
+        seen = []
+        real = scheduler_module.dfx.diffeqsolve
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs["adjoint"].checkpoints)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(scheduler_module.dfx, "diffeqsolve", spy)
+
+        def end(sched, rate, t1):
+            c = comp.with_params({"s.rate": rate})
+            return sched.run(c, t_span=(0.0, t1), macro_dt=t1).get("s/x")[-1]
+
+        # Routed like the measured one below, but never run eagerly.
+        unmeasured = Scheduler()
+        unmeasured.warm_up(comp, (0.0, 200.0), macro_dt=200.0)
+        cold = jax.grad(lambda r: end(unmeasured, r, 200.0))(1.0)
+        assert seen[-1] == ADAPTIVE_CHECKPOINTS
+
+        sched = Scheduler()
+        res = sched.run(comp, t_span=(0.0, 200.0), macro_dt=200.0)
+        steps = int(res.stats["default"]["num_solver_steps"])
+        assert steps > ADAPTIVE_CHECKPOINTS
+        warm = jax.grad(lambda r: end(sched, r, 200.0))(1.0)
+        assert seen[-1] == CHECKPOINT_STEP_HEADROOM * steps
+        assert jnp.allclose(warm, cold, rtol=1e-9)
+
+        # A longer solve within what is stored leaves the count, and so the
+        # compiled gradient, as it is.
+        longer = sched.run(
+            comp.with_params({"s.rate": 1.5}),
+            t_span=(0.0, 200.0),
+            macro_dt=200.0,
+        )
+        assert steps < int(longer.stats["default"]["num_solver_steps"])
+        jax.grad(lambda r: end(sched, r, 200.0))(1.0)
+        assert seen[-1] == CHECKPOINT_STEP_HEADROOM * steps
+
+        sched.run(comp, t_span=(0.0, 1.0), macro_dt=1.0)
+        jax.grad(lambda r: end(sched, r, 1.0))(1.0)
+        assert seen[-1] == ADAPTIVE_CHECKPOINTS
+
 
 class TestSolveStatus:
     """``result.ok`` and the SOLVE FAILED report, scalar and batched."""
@@ -1049,6 +1126,79 @@ class TestSchedulerInitValidation:
 
     def test_lie_plus_interpolated_ok(self):
         Scheduler(splitting="lie", coupling_mode="interpolated")
+
+
+class TestStrangSaves:
+    """A Strang run saves on the grid a Lie run saves on: each group's two
+    half-window solves supply the points that fall inside them."""
+
+    @staticmethod
+    def _coupled():
+        class Decay(Process):
+            rate: float = 1.0
+
+            def ports_schema(self):
+                return {"A": Port(role=PortRole.EVOLVED, default=1.0)}
+
+            def derivative(self, t, state):
+                return {"A": -self.rate * state["A"]}
+
+        class Integrate(Process):
+            def ports_schema(self):
+                return {
+                    "A": Port(role=PortRole.INPUT, default=1.0),
+                    "B": Port(role=PortRole.EVOLVED, default=0.0),
+                }
+
+            def derivative(self, t, state):
+                return {"B": state["A"]}
+
+        comp = Composite(
+            processes={"decay": Decay(), "integ": Integrate()},
+            topology={
+                "decay": {"A": "p/A"},
+                "integ": {"A": "p/A", "B": "p/B"},
+            },
+        )
+        return comp, {"fast": ["decay"], "slow": ["integ"]}
+
+    @pytest.mark.parametrize("per_window", [1, 2, 3, 4, 7])
+    def test_saves_fall_inside_the_window(self, per_window):
+        """Even and odd counts, so a save lands on the half-window boundary
+        in one and to either side of it in the other."""
+        comp, groups = self._coupled()
+        kw = dict(t_span=(0.0, 4.0), macro_dt=1.0, save_dt=1.0 / per_window)
+        strang = Scheduler(splitting="strang", groups=groups).run(comp, **kw)
+        lie = Scheduler(coupling_mode="frozen", groups=groups).run(comp, **kw)
+        assert strang.ts.shape == (4 * per_window + 1,)
+        assert jnp.allclose(strang.ts, lie.ts)
+        # The decay group reads nothing, so its saves are the exact solution
+        # wherever in a window they fall.
+        assert jnp.allclose(strang.get("p/A"), jnp.exp(-strang.ts), atol=1e-5)
+        # The window ends are what a run saved at them alone returns.
+        ends = Scheduler(splitting="strang", groups=groups).run(
+            comp, t_span=(0.0, 4.0), macro_dt=1.0, save_dt=1.0
+        )
+        assert jnp.allclose(strang.ys[::per_window], ends.ys, atol=1e-9)
+        # Inside a window the integrator sees the decay held at the
+        # half-window boundaries, so its saves rise monotonically between
+        # the ends rather than repeating one of them.
+        assert bool(jnp.all(jnp.diff(strang.get("p/B")) > 0))
+
+    def test_the_gradient_does_not_depend_on_the_save_grid(self):
+        comp, groups = self._coupled()
+
+        def end(rate, save_dt):
+            c = comp.with_params({"decay.rate": rate})
+            sched = Scheduler(splitting="strang", groups=groups)
+            return sched.run(
+                c, t_span=(0.0, 4.0), macro_dt=1.0, save_dt=save_dt
+            ).get("p/B")[-1]
+
+        dense = jax.grad(lambda r: end(r, 0.25))(1.0)
+        ends = jax.grad(lambda r: end(r, 1.0))(1.0)
+        assert jnp.isfinite(dense)
+        assert jnp.allclose(dense, ends, rtol=1e-8)
 
 
 class TestInterpolatedCouplingAccuracy:
@@ -2774,6 +2924,80 @@ def test_a_finite_time_singularity_raises_under_its_own_name():
         final_x(comp)
     with pytest.raises(Exception, match="step size collapsed"):
         eqx.filter_jit(final_x)(comp)
+
+
+def _burst_composite():
+    """Two uncoupled members. ``a`` is forced at a frequency its step budget
+    cannot follow until t = 1, so its first window runs out of steps."""
+    from hallsim.composite import Composite
+    from hallsim.process import Port, PortRole, Process
+
+    class Burst(Process):
+        def ports_schema(self):
+            return {"y": Port(role=PortRole.EVOLVED, default=0.0)}
+
+        def derivative(self, t, state):
+            w = jnp.where(t < 1.0, 2000.0, 1.0)
+            return {"y": w * jnp.cos(w * t) + 0.0 * state["y"]}
+
+    class Slow(Process):
+        def ports_schema(self):
+            return {"y": Port(role=PortRole.EVOLVED, default=1.0)}
+
+        def derivative(self, t, state):
+            return {"y": -0.1 * state["y"]}
+
+    return Composite(
+        {"a": Burst(), "b": Slow()},
+        {"a": {"y": "p/a"}, "b": {"y": "p/b"}},
+        validate=False,
+    )
+
+
+def _burst_scheduler(**kwargs):
+    from hallsim.scheduler import Scheduler
+
+    return Scheduler(
+        solver=dfx.Tsit5(),
+        groups={"a": ["a"], "b": ["b"]},
+        max_steps=200,
+        **kwargs,
+    )
+
+
+def test_a_failed_solve_names_its_group_on_the_error():
+    from hallsim.scheduler import Scheduler, SolveFailed
+
+    with pytest.raises(SolveFailed, match="group 'a' did not solve") as err:
+        _burst_scheduler().run(
+            _burst_composite(), t_span=(0.0, 5.0), macro_dt=1.0
+        )
+    assert err.value.group == "a" and not err.value.collapsed
+    with pytest.raises(SolveFailed) as err:
+        Scheduler(max_steps=20_000).run(
+            _pole_composite(), t_span=(0.0, 20.0), macro_dt=20.0
+        )
+    assert err.value.group == "default" and err.value.collapsed
+
+
+def test_a_run_that_raises_stops_solving_at_the_first_failure():
+    """Nothing after a failed solve is kept when the run raises, so the
+    windows after it are not solved; with ``throw=False`` they are, since
+    the trajectory is what the caller reads."""
+    comp = _burst_composite()
+    steps = {}
+    for throw in (True, False):
+        plan = _burst_scheduler(throw=throw).plan(
+            comp, t_span=(0.0, 5.0), macro_dt=1.0
+        )
+        ts, ys, stats = plan.core(comp, comp.initial_state_vec(), None)
+        steps[throw] = {g: int(stats[g]["num_solver_steps"]) for g in "ab"}
+        assert stats["a"]["result"] == dfx.RESULTS.max_steps_reached
+        if throw:
+            after = ys[ts >= 1.0]
+            assert bool(jnp.all(after == after[0]))
+    assert steps[True]["a"] == 200 < steps[False]["a"]
+    assert steps[True]["b"] < steps[False]["b"]
 
 
 def test_each_composite_runs_from_its_own_initial_state():

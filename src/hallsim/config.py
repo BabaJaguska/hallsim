@@ -1,15 +1,10 @@
 """Integration defaults — the single source of truth.
 
-Every entry point that integrates an ODE (the :class:`~hallsim.scheduler.Scheduler`
-and the :mod:`~hallsim.diagnostics` screen) reads its tolerances, step
-budget, and initial step from here. Keeping them in one module is what
-guarantees the screen tests exactly what production runs — divergent
-hardcoded defaults are how a model can pass production yet fail (or
-falsely fail) the screen.
+The :class:`~hallsim.scheduler.Scheduler` and the :mod:`~hallsim.diagnostics`
+screen read their tolerances, step budget and initial step from here, so the
+screen tests exactly what production runs.
 
-Override per run by passing the argument explicitly
-(``Scheduler(max_steps=...)``); change the global default by editing the
-value here.
+Override per run by passing the argument (``Scheduler(max_steps=...)``).
 """
 
 # Step-controller tolerances; tight, because oscillatory biology is
@@ -36,6 +31,9 @@ CHECKPOINT_MEMORY_BUDGET = 1 << 30
 
 # Checkpoints an error-controlled group stores; past them diffrax recomputes.
 ADAPTIVE_CHECKPOINTS = 128
+
+# Past that, checkpoints per eager-solve step: a fit's solves grow longer.
+CHECKPOINT_STEP_HEADROOM = 4
 
 # Routing verdicts kept per parameter value before the oldest is dropped.
 VERDICT_MEMORY_SIZE = 256

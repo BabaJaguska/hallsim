@@ -17,9 +17,44 @@ Never let a diagnostic raise, and never let a computation guess.
 
 from __future__ import annotations
 
+import contextlib
+import threading
+
 import jax
+from equinox import _errors as _eqx_errors
 
 
 def is_traced(*values: object) -> bool:
     """True if any value is a JAX tracer, i.e. has no concrete value here."""
     return any(isinstance(v, jax.core.Tracer) for v in values)
+
+
+_checks_lock = threading.Lock()
+_checks_depth = 0
+_checks_prior = "raise"
+
+
+@contextlib.contextmanager
+def checks_as_nan():
+    """Trace the enclosed code with equinox's runtime checks returning NaN
+    where they would raise.
+
+    A check that raises from compiled code is a host callback, and XLA's
+    persistent cache stores no program that holds one. Diffrax checks its
+    arguments this way whenever they are traced, so a solve traced outside
+    this context is compiled again by every process. Inside it a check that
+    fires turns the value it guards to NaN, which the caller reads as data.
+    """
+    global _checks_depth, _checks_prior
+    with _checks_lock:
+        if _checks_depth == 0:
+            _checks_prior = _eqx_errors.EQX_ON_ERROR
+            _eqx_errors.EQX_ON_ERROR = "nan"
+        _checks_depth += 1
+    try:
+        yield
+    finally:
+        with _checks_lock:
+            _checks_depth -= 1
+            if _checks_depth == 0:
+                _eqx_errors.EQX_ON_ERROR = _checks_prior

@@ -152,6 +152,8 @@ These decide whether the framework is fast. Violating one is a performance bug, 
 
 **Tracing is not compilation.** The XLA compile cache is keyed *on the trace*, so an unjitted function reuses the compiled executable but must re-trace to look it up. "0 recompiles" is necessary, not sufficient — a re-traced `lax.scan` of N `diffeqsolve` bodies costs hundreds of ms per call with zero recompiles. Measure trace cost, not just `jax.log_compiles`.
 
+**Nothing inside a compiled run raises.** A check that raises from compiled code — `eqx.error_if`, diffrax's argument checks on a traced `t0`/`t1`/`dt0`/`ts`, the linear-solve check in an implicit solver's tangent — is a host callback, and XLA's persistent cache stores no program that holds one, so every new process compiles that run again. A failure travels as data (the group's `RESULTS` code and `step_collapsed`) and is raised where the output leaves the program (`Scheduler._guard`); a third-party solve is traced under `hallsim.tracing.checks_as_nan`. `test_a_compiled_run_holds_no_host_callback` holds this for every lane; `scripts/benchmarking/first_run_cost.py` prints `not_in_cache` for a real composite.
+
 **`_FlatRHS` is an `eqx.Module`, not a closure.** A closure inside `ODETerm` is a static leaf: a fresh one per `build_rhs` hashes differently and every solve misses the cache.
 
 **Keep loop-invariant work out of the RHS.** Anything that doesn't depend on `t` or `y` belongs in `build_rhs`, not in `derivative`.

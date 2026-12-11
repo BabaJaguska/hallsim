@@ -22,9 +22,10 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jax.tree_util as jtu
+import pytest
 
 from hallsim.composite import Composite
-from hallsim.process import Port, PortRole, Process
+from hallsim.process import Port, PortRole, Process, ProcessKind
 from hallsim.scheduler import Scheduler
 
 
@@ -442,3 +443,72 @@ def test_fused_scatter_still_sums_duplicate_writes():
     y = comp.initial_state_vec()
     # gains 1..5 sum to 15, state is 2.0
     assert jnp.allclose(rhs(0.0, y), jnp.array([30.0]))
+
+
+class Counter(Process):
+    """Counts once per ``dt_step``: a discrete member, which sends a run
+    through the hybrid loop."""
+
+    kind: ProcessKind = ProcessKind.DISCRETE
+    dt_step: float = eqx.field(static=True, default=1.0)
+
+    def ports_schema(self):
+        return {
+            "n": Port(role=PortRole.LATCHED, default=0.0),
+            "x": Port(role=PortRole.INPUT, default=10.0, units="uM"),
+        }
+
+    def update(self, t, state):
+        return {"n": jnp.where(state["x"] > 1.0, 1.0, 0.0)}
+
+
+def _lane_cases():
+    two = dict(
+        processes={"a": Decay(), "b": Decay(rate=0.3)},
+        topology={"a": {"x": "pool/x"}, "b": {"x": "pool/y"}},
+    )
+    groups = {"a": ["a"], "b": ["b"]}
+    hybrid = dict(
+        processes={"decay": Decay(), "counter": Counter()},
+        topology={
+            "decay": {"x": "pool/x"},
+            "counter": {"n": "pool/n", "x": "pool/x"},
+        },
+    )
+    one = dict(
+        processes={"decay": Decay()}, topology={"decay": {"x": "pool/x"}}
+    )
+    stiff = dict(solver=dfx.Kvaerno5())
+    return {
+        "one solve": (one, {}, 10.0),
+        "one implicit solve": (one, stiff, 10.0),
+        "split": (two, dict(groups=groups), 1.0),
+        "split interpolated": (
+            two,
+            dict(groups=groups, coupling_mode="interpolated"),
+            1.0,
+        ),
+        "split strang": (two, dict(groups=groups, splitting="strang"), 1.0),
+        "split implicit": (two, dict(groups=groups, **stiff), 1.0),
+        "hybrid": (hybrid, {}, 1.0),
+    }
+
+
+@pytest.mark.parametrize("lane", list(_lane_cases()))
+def test_a_compiled_run_holds_no_host_callback(lane):
+    """XLA's persistent cache stores no program that holds a host callback,
+    so one runtime check that raises from inside a compiled run makes every
+    new process compile that run again."""
+    parts, kwargs, macro_dt = _lane_cases()[lane]
+    comp = Composite(**parts, validate=False)
+    plan = Scheduler(**kwargs).plan(
+        comp, t_span=(0.0, 10.0), macro_dt=macro_dt, save_dt=0.5
+    )
+    assert plan.core is not None
+    program = str(
+        eqx.filter_make_jaxpr(lambda c, y: plan.core(c, y, None))(
+            comp, comp.initial_state_vec()
+        )[0]
+    )
+    assert "diffeqsolve" in program or "while" in program
+    assert "callback" not in program

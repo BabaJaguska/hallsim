@@ -2702,6 +2702,15 @@ class CalibrationProblem:
         # under autodiff — the per-group solver verdict can't be computed
         # from tracers.
         self.warm_up(init)
+        if mode == "reverse":
+            # One eager solve of each condition the loss integrates: a
+            # traced solve cannot count its steps, and the Scheduler sizes
+            # the reverse pass's checkpoints from the count an eager one
+            # took.
+            run_for, _, _ = self._run_condition_set(init)
+            for arm in self.fit_arms:
+                for cond_name in dict.fromkeys(self.arm_pairs[arm]):
+                    run_for(cond_name)
         for arm in validation_arms or []:
             if arm not in self.arms:
                 raise KeyError(f"validation_arms entry {arm!r} not in arms")
