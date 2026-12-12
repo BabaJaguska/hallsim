@@ -34,10 +34,12 @@ simulate demo stiffness
 
 The README stays short on this; the detail lives here.
 
-`supply find-models <query>` searches BioModels, JWS Online, ModelDB,
-Physiome and Europe PMC supplements from one call (BioSimulations by name
-only, with `--sources`: its projects are BioModels deposits hosted again or
-archives no fetcher reads), and lists
+`supply find-models <query>` searches BioModels by default, which answers in
+seconds; `--sources all` adds JWS Online, ModelDB, Physiome and Europe PMC
+supplements from the same call and takes minutes, because reading a Europe
+PMC hit downloads the paper's supplement (BioSimulations by name only: its
+projects are BioModels deposits hosted again or archives no fetcher reads).
+It lists
 each hit by the role a quantity plays in its rate laws rather than by what it
 mentions — `--species` takes a regex matched against species id and display
 name, `--role` narrows to produces, consumes, reads or input. A deposit that
@@ -63,9 +65,10 @@ regulon head for a transcriptome; the two readout layers score separately, as
 **Validation methodology** below sets out.
 
 `supply find-data <query>` searches OmicsDI — one index over 29 repositories
-— plus what it does not carry: Zenodo, GEO's curated DataSets, the PEtab
-benchmark collection and ENCODE. `--source all` asks every repository
-directly: GEO, Expression Atlas, ArrayExpress, PRIDE, MetaboLights,
+— then GEO's series directly, whose own search returns series the index's
+does not, plus what the index does not carry: Zenodo, GEO's curated DataSets,
+the PEtab benchmark collection and ENCODE. `--source all` asks every
+repository directly: Expression Atlas, ArrayExpress, PRIDE, MetaboLights,
 Metabolomics Workbench, the BioImage Archive. A deposit several sources list
 comes back once, as its original: `search.datasets.identity` follows a copy
 to its original (`mirrors`) and an original to its copies (`copies`), and the

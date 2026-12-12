@@ -2,7 +2,8 @@
 
 Worked examples of hallsim. Start with the walkthrough: it reproduces the
 demonstration in the paper with three commands. The other demos are listed
-after it.
+after it, and the last section connects an AI assistant to hallsim and shows
+what it can do there.
 
 Every command runs from the repository root after `make install`. Under
 [uv](https://docs.astral.sh/uv/), put `uv run` in front of each command
@@ -167,3 +168,462 @@ is merged: they are joined by coupling edges, each a stated mechanism, in
 in seconds, hours and days, which is why the composite rescales each onto
 days before joining them, and declares those three timescales so the
 proteostasis model is solved in a group of its own.
+
+## Other demos
+
+Each is one command. Times are from a laptop CPU; a first run also
+compiles, which adds a few seconds.
+
+| Command | What it shows | Models | Time | Output |
+|---|---|---|---|---|
+| `simulate demo compose` | Composition at its smallest: two processes written in Python write to one store path and are solved as one system | ROS production and antioxidant defence, defined in the demo | 3 s | The processes, the wiring and the ROS trajectory, printed |
+| `simulate demo compose-kick` | A perturbation applied in the middle of a run, and the recovery from it | The same two processes and a kick of +5 µM ROS at t = 50 | 3 s | The ROS trajectory around the kick, printed |
+| `simulate demo validate` | The checks every composite runs when it is built: units that differ on a shared path and are reconciled, a missing annotation, a feedback loop | Two toy processes that disagree in units | 1 s | The validation report, printed |
+| `simulate demo multiscale` | Continuous, discrete and event processes in one run: two rates a hundredfold apart, an update every 20 s, and an alarm that fires when ROS passes a threshold | Toy processes defined in the demo | 3 s | A table of ROS, update count and alarm state over time, and the events fired |
+| `simulate demo clamp` | Chronic against transient exposure: a species the model consumes is held at a setpoint by a clamp edge, and the clamp rate is swept against the offset it leaves | A ligand-uptake model defined in the demo | 5 s | `outputs/clamp_setpoint/clamp_setpoint.png` |
+| `simulate demo stiffness` | How stiff each group of the walkthrough's composite is, and which solver class the scheduler therefore picks | The three models of the walkthrough | 4 s | One line per group: stiffness index and solver class |
+| `simulate demo gz06-damage-scan` | Where to attach a coupling edge: three degradation rates of the p53 oscillator are scanned for a Hopf bifurcation, to find the one a DNA-damage signal crosses | Geva-Zatorsky 2006 ([BIOMD0000000157](https://www.ebi.ac.uk/biomodels/BIOMD0000000157)) | 45 s | One table and verdict per parameter, printed |
+| `simulate demo proctor2007-ssa` | Stochastic simulation of an imported model at reaction level: six independent Gillespie runs of 24 hours | Proctor 2007 ([BIOMD0000000105](https://www.ebi.ac.uk/biomodels/BIOMD0000000105)) | 6 s | `outputs/proctor2007_ssa/trajectories.png` |
+| `simulate demo hallmark-levers` | An interactive page with one slider per hallmark of aging: each move re-solves the walkthrough's composite and redraws it. Needs the `app` extra (`pip install -e ".[app]"`) | The three models of the walkthrough | starts in about 10 s | A page served at `http://127.0.0.1:8050` |
+
+`simulate demo --help` lists the commands and `simulate demo <name> --help`
+the options of each. The walkthrough's own command has further modes
+(`score`, `sweep`, `export`), described by `simulate demo multi-hallmark
+--help`.
+
+## Using hallsim from an AI assistant
+
+`supply mcp` starts a [Model Context Protocol](https://modelcontextprotocol.io)
+server. It hands an assistant four things as tools it can call: the model
+search, the data search, the per-model screen and the composability
+analysis. No language model runs inside hallsim. The assistant is whichever
+MCP client is connected, and the server only answers its tool calls.
+Composing, calibrating and simulating take a live Python object and are done
+in Python, which a coding assistant can also write and run.
+
+### Install and connect
+
+The server needs the `mcp` extra. From the repository root:
+
+```bash
+pip install -e ".[mcp]"
+```
+
+**Claude Code.** Register the server once:
+
+```bash
+claude mcp add hallsim -- supply mcp
+```
+
+Claude Code then starts `supply mcp` itself at the beginning of a session
+and talks to it over stdio. `claude mcp list` shows the registered servers.
+
+**Claude Desktop.** Add the server to `claude_desktop_config.json`
+(`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on
+Windows) and restart the application:
+
+```json
+{
+  "mcpServers": {
+    "hallsim": {
+      "command": "supply",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Claude Desktop does not read the shell's `PATH`, so give `command` the full
+path that `which supply` prints.
+
+**Any other MCP client.** Over stdio, the client launches `supply mcp` as a
+subprocess; the block above is the usual way to say so. Over HTTP, start the
+server yourself and point the client at its address:
+
+```bash
+supply mcp --http --port 8000
+```
+
+This serves the same tools at `http://127.0.0.1:8000/mcp`. In Claude Code
+that is `claude mcp add --transport http hallsim http://127.0.0.1:8000/mcp`.
+
+To check the connection without an assistant, list the tools from Python:
+
+```python
+import asyncio
+from fastmcp import Client
+
+config = {"mcpServers": {"hallsim": {"command": "supply", "args": ["mcp"]}}}
+
+
+async def main():
+    async with Client(config) as client:
+        for tool in await client.list_tools():
+            print(tool.name)
+        result = await client.call_tool("sources", {})
+        print(result.data["data_default"])
+
+
+asyncio.run(main())
+```
+
+```
+find_models
+find_data
+dataset_design
+paper_datasets
+sources
+species_roles
+screen_model
+analyze_composability
+census_models
+census_datasets
+['omicsdi', 'geo', 'zenodo', 'geo-datasets', 'petab', 'encode']
+```
+
+### The tools
+
+| Tool | What it does | Network |
+|---|---|---|
+| `sources` | Lists the model and data repositories the searches can ask, and the ones asked by default | no |
+| `find_models` | Searches BioModels for deposited models matching a query; on request also JWS Online, ModelDB, Physiome and Europe PMC supplements | yes |
+| `census_models` | Searches the census of BioModels that ships with hallsim: each deposit with the first screening gate it did not clear and what would fix it | no |
+| `species_roles` | For each deposit, says whether the species matching a pattern are produced, consumed, read or supplied as an input | yes |
+| `screen_model` | Imports one deposit and runs the per-model screen on it, the check `simulate screen` runs | yes |
+| `analyze_composability` | Says what two or more deposits share, the rewiring that would merge them, and what validation finds on them merged that way, as `simulate composability` does | yes |
+| `find_data` | Searches the data repositories for datasets matching a query, each hit with its arms, control and timepoints | yes |
+| `dataset_design` | Reads the design of one GEO series or GEO DataSet by accession | yes |
+| `census_datasets` | Searches the shipped census of datasets a reader can open, each with its contrast and loader | no |
+| `paper_datasets` | Lists what Europe PMC links to a paper: datasets, supplement, and BioModels deposits built from it | yes |
+
+Every tool returns JSON. Each carries a description and an input schema that
+the client reads when it connects, which is how an assistant knows when to
+call it and with which arguments.
+
+### A worked session
+
+The session below retraces how the models and the dataset of the
+walkthrough above could be found, one request at a time. Each step gives the
+kind of request a user types, the tool call it leads to, and the result. The
+results were recorded by sending these calls from a scripted MCP client, so
+they are what the server returns; which call an assistant chooses for a
+request, and how it words its reply, depends on the assistant. Results are
+trimmed: `…` marks omitted fields and entries, and lists of hits are shown
+as tables.
+
+#### 1. What can be searched
+
+> Which model and data repositories can you search?
+
+`sources` with no arguments:
+
+```json
+{
+  "models": ["biomodels", "jws", "europepmc", "modeldb", "biosimulations", "physiome"],
+  "models_default": ["biomodels"],
+  "data": ["omicsdi", "geo", "geo-datasets", "expression-atlas", "petab", "zenodo",
+           "pride", "metabolights", "metabolomics-workbench", "arrayexpress",
+           "bioimages", "encode"],
+  "data_default": ["omicsdi", "geo", "zenodo", "geo-datasets", "petab", "encode"]
+}
+```
+
+#### 2. Find a model
+
+> Find me a published model of the p53–Mdm2 oscillator.
+
+```json
+{"tool": "find_models", "arguments": {"query": "p53 Mdm2 oscillations", "limit": 10}}
+```
+
+Ten hits come back, all from BioModels, the repository asked by default.
+`"sources": ["all"]` adds JWS Online, ModelDB, Physiome and Europe PMC
+supplements, with `limit` applied to each repository.
+
+| source | id | name | curated |
+|---|---|---|---|
+| biomodels | MODEL2005130001 | Ma2005-digital response of p53 to DNA damage-ATM Activation Module | false |
+| biomodels | BIOMD0000000155 | Zatorsky2006_p53_Model6 | true |
+| biomodels | BIOMD0000000154 | Zatorsky2006_p53_Model3 | true |
+| biomodels | BIOMD0000000157 | Zatorsky2006_p53_Model4 | true |
+| biomodels | BIOMD0000000156 | Zatorsky2006_p53_Model5 | true |
+| biomodels | BIOMD0000000189 | Proctor2008 - p53/Mdm2 circuit - p53 stablisation by p14ARF | true |
+| … | | | |
+
+Geva-Zatorsky 2006 deposited six variants of the oscillator, which is why
+the same paper fills most of the list.
+
+#### 3. Choose among the variants, offline
+
+> Which p53 models are in the census that ships with hallsim, and how far
+> does each get through the screen?
+
+```json
+{"tool": "census_models", "arguments": {"pattern": "p53", "kind": "ode", "limit": 10}}
+```
+
+The answer names the snapshot (`"snapshot": "2026-09-28"`), counts every
+match (`"n_matching": 23`) and returns the first ten rows. Three of the
+Geva-Zatorsky variants among them:
+
+| accession | name | stage | status | how |
+|---|---|---|---|---|
+| BIOMD0000000156 | Zatorsky2006_p53_Model5 | at_rest | flag | equilibrate before applying the experiment |
+| BIOMD0000000157 | Zatorsky2006_p53_Model4 | at_rest | flag | integrate at the tolerance the screen names; equilibrate before applying the experiment |
+| BIOMD0000000159 | Zatorsky2006_p53_Model1 | pass | pass | |
+
+`stage` is the first gate a deposit did not clear and `how` says what would
+clear it; `pass` is the best outcome. The walkthrough uses variant 4,
+BIOMD0000000157.
+
+#### 4. What the model does with p53
+
+> In those hits, what does each model do with p53 and Mdm2: produce them,
+> consume them, or only read them?
+
+```json
+{"tool": "species_roles",
+ "arguments": {"model_ids": ["BIOMD0000000157", "BIOMD0000000154", "BIOMD0000000189"],
+               "pattern": "p53|mdm2"}}
+```
+
+```json
+[
+  {"model_id": "BIOMD0000000157", "status": "match",
+   "roles": [["Mdm2", ["produces", "consumes", "reads"]],
+             ["p53", ["produces", "consumes", "reads"]],
+             ["precursor Mdm2", ["produces", "consumes"]]],
+   "n_species": 3, "n_reactions": 6, "note": ""},
+  {"model_id": "BIOMD0000000154", "status": "match",
+   "roles": [["Mdm2", ["produces", "consumes", "reads"]],
+             ["p53", ["produces", "consumes", "reads"]]],
+   "n_species": 2, "n_reactions": 5, "note": ""},
+  {"model_id": "BIOMD0000000189", "status": "match",
+   "roles": [["ARF_Mdm2", ["produces", "consumes"]],
+             ["Mdm2", ["produces", "consumes"]],
+             …
+             ["p53", ["produces", "consumes"]],
+             …],
+   "n_species": 18, "n_reactions": 14, "note": ""}
+]
+```
+
+`pattern` is a regular expression matched against species ids and names.
+All three deposits produce p53 themselves. A deposit that only read a
+quantity would be the downstream half of a composite, and whatever produces
+that quantity the edge to attach.
+
+#### 5. Screen the model on its own
+
+> Screen the Geva-Zatorsky model on its own before I use it.
+
+```json
+{"tool": "screen_model", "arguments": {"model_id": "BIOMD0000000157"}}
+```
+
+```json
+{
+  "name": "BIOMD0000000157",
+  "status": "flag",
+  "escalate": true,
+  "blockers": [],
+  "flags": [
+    "set to exactly zero in the deposit: alpha_x — a term at zero was put there by someone, and a relative handle on one cannot move it",
+    "IC is not a rest state (‖f(y0)‖/‖y0‖ = 1.32) — most of the run is relaxation",
+    "tolerance-sensitive (0.373 peak-relative between rtol 1e-03 and 1e-07) — integrate at rtol <= 1e-07; on a limit cycle this is usually phase drift rather than an unstable trajectory"
+  ],
+  "n_species": 3,
+  "n_parameters": 9,
+  "time_unit_declared": true,
+  "annotation_coverage": 0.6666666666666666,
+  "rest_residual": 1.318507314527128,
+  "screen": "             m: TOLERANCE-SENSITIVE                    max|y|=1.07  tol-rel-diff=0.373  [rtol 1e-03 vs 1e-07 disagree by 37%]"
+}
+```
+
+This is the verdict `simulate screen 157` prints in step 5 of the
+walkthrough, as data. A flag is advice on how to use the model: integrate
+it at a tight tolerance, and decide whether to equilibrate it first.
+
+#### 6. Check what the models share
+
+> I want to join it with the Dalle Pezze 2014 senescence model and the
+> Proctor 2007 protein homeostasis model. What do the three share, and do
+> they compose as deposited?
+
+```json
+{"tool": "analyze_composability",
+ "arguments": {"models": ["BIOMD0000000582", "BIOMD0000000157", "BIOMD0000000105"]}}
+```
+
+```json
+{
+  "models": {"BIOMD0000000582": "BIOMD0000000582", "BIOMD0000000157": "BIOMD0000000157",
+             "BIOMD0000000105": "BIOMD0000000105"},
+  "identified": {"BIOMD0000000582": [2, 37], "BIOMD0000000157": [0, 3],
+                 "BIOMD0000000105": [0, 35]},
+  "matches": [],
+  "suggested_rewire": {},
+  "related": [
+    {"identifier": "chebi:CHEBI:26523",
+     "paths_a": [["BIOMD0000000582/m/ROS", "is"]],
+     "paths_b": [["BIOMD0000000105/m/ROS", "isVersionOf"]]}
+  ],
+  "errors": [
+    "Members disagree about how long one unit of t is, so they advance at different real-world rates on a shared clock -- 1 s/unit: BIOMD0000000105.m; 3600 s/unit: BIOMD0000000157.m; 86400 s/unit: BIOMD0000000582.m. Put them on one clock with proc.reconciled_to(canonical_seconds). …"
+  ],
+  "warnings": [
+    "2 imported members declare no timescale, so the Scheduler does not separate them by rate and solves them in one group. …"
+  ]
+}
+```
+
+`identified` gives, per model, the paths carrying an `is` annotation out of
+all its paths: 2 of 37, 0 of 3 and 0 of 35. `matches` is empty: no species
+is annotated
+as the same entity in two of the models, so there is nothing to merge and
+`suggested_rewire` is empty. Both ROS pools carry the same ChEBI term under
+different qualifiers, which is reported under `related` and never merged.
+The error says the three models count time in seconds, hours and days. The
+assistant now knows what the composite has to do: put the models on one
+clock, and join them by coupling edges, each a stated mechanism.
+
+#### 7. Find data
+
+> Is there expression data in GEO on etoposide-induced senescence in human
+> fibroblasts, ideally with rapamycin?
+
+```json
+{"tool": "find_data",
+ "arguments": {"query": "etoposide induced senescence fibroblasts rapamycin",
+               "limit": 10, "organism": "Homo sapiens", "sources": ["geo"]}}
+```
+
+`sources` names the repositories to ask. Without it the default set from
+step 1 is asked; `["geo"]` asks GEO for its series directly and `["all"]`
+asks every repository.
+
+| source | accession | title | n_samples | platform | pubmed | design_summary |
+|---|---|---|---|---|---|---|
+| geo | GSE248824 | Glycerol-3-phosphate and Phosphoethanolamine homeostatic switch triggers senescence by rewiring lipid metabolism | 83 | GPL17586 | 38409325 | 17 arms, 6 timepoints h |
+| geo | GSE248823 | Glycerol-3-phosphate and Phosphoethanolamine homeostatic switch triggers senescence by rewiring lipid metabolism II | 20 | GPL17586 | 38409325 | 4 arms, 3 timepoints d |
+
+Each hit also carries its sample titles, its summary and the design read
+from them.
+
+#### 8. Read the design
+
+> What is the design of GSE248823: which arms, which control, which
+> timepoints?
+
+```json
+{"tool": "dataset_design", "arguments": {"accession": "GSE248823"}}
+```
+
+```json
+{
+  "source": "geo",
+  "accession": "GSE248823",
+  "title": "Glycerol-3-phosphate and Phosphoethanolamine homeostatic switch triggers senescence by rewiring lipid metabolism II",
+  "kind": "Expression profiling by array",
+  "organism": "Homo sapiens",
+  "n_samples": 20,
+  "platform": "GPL17586",
+  …
+  "samples": ["WI38_RNA_PHARM_INHIB_RAS_D00_REP2", "WI38_RNA_PHARM_INHIB_RAS_D07_REP1", …],
+  …
+  "pubmed": "38409325",
+  …
+  "design": {
+    "arms": ["ETOPOSIDE", "ETOPOSIDE RAPAMYCIN", "RAS", "RAS DMOG"],
+    "control": null,
+    "per_arm": [["ETOPOSIDE", [0.0, 7.0, 14.0]],
+                ["ETOPOSIDE RAPAMYCIN", [7.0, 14.0]],
+                ["RAS", [0.0, 4.0, 7.0]],
+                ["RAS DMOG", [4.0, 7.0]]],
+    "time_unit": "d",
+    "n_titles": 20,
+    "n_subjects": 0
+  },
+  "design_summary": "4 arms, 3 timepoints d"
+}
+```
+
+The arms and days are read from the sample titles. The titles name no
+control arm, so `control` is null: the baseline is day 0 of the etoposide
+arm, which is what the walkthrough reads each condition against.
+
+#### 9. Check that a reader opens it
+
+> Which etoposide time courses in the shipped census can a reader open?
+
+```json
+{"tool": "census_datasets",
+ "arguments": {"pattern": "etoposide", "organism": "Homo sapiens", "contrast": "dynamics"}}
+```
+
+Seven rows match in the `2026-09-28` snapshot. Three of them:
+
+| accession | n_samples | n_arms | n_timepoints | time_unit | contrast_kind | design_recovered | loader |
+|---|---|---|---|---|---|---|---|
+| GSE223762 | 54 | 17 | 3 | h | dynamics | True | counts-file |
+| GSE248824 | 83 | 17 | 6 | h | dynamics | True | series-matrix |
+| GSE248823 | 20 | 4 | 3 | d | dynamics | True | series-matrix |
+
+`loader` names the reader that opens the deposit.
+
+#### 10. Follow the papers
+
+> What data and models does the Dalle Pezze 2014 paper itself deposit or
+> cite?
+
+```json
+{"tool": "paper_datasets", "arguments": {"pubmed": "25166345"}}
+```
+
+```json
+{
+  "pubmed": "25166345",
+  "pmcid": "PMC4159174",
+  "has_data": true,
+  "has_supplement": true,
+  "datasets": [
+    {"source": "supplement", "accession": "PMC4159174", "title": "supplementary files", …}
+  ],
+  "chemicals": [],
+  "biomodels": ["BIOMD0000000582"]
+}
+```
+
+#### From here on, Python
+
+The session ends with three screened models, what they share, and a dataset
+with a known design. Building the composite from them, calibrating it and
+simulating it are Python: [`models/multi_hallmark.py`](models/multi_hallmark.py)
+is that composite for these three models, and steps 2 and 3 of the
+walkthrough run it. A coding assistant writes and runs that code in the
+same session in which it called the tools.
+
+### Wall times
+
+Measured over repeated runs of the session above on a laptop, with the
+public repositories answering live and the three models already downloaded
+to the local cache. The first call that needs a deposit also downloads it.
+
+| Call | Wall time |
+|---|---|
+| Start the server and connect over stdio | 1.3–2.0 s |
+| `sources` | under 0.1 s |
+| `find_models` (the query above) | 0.9–1.2 s |
+| `census_models` | under 0.1 s |
+| `species_roles` (three deposits) | 3.9–11.4 s |
+| `screen_model` (BIOMD0000000157) | 1.0–2.3 s |
+| `analyze_composability` (three models) | 0.2 s |
+| `find_data` from GEO | 0.6–0.7 s |
+| `dataset_design` | 0.6–0.8 s |
+| `census_datasets` | 0.3–0.4 s |
+| `paper_datasets` | 1.5–8.1 s |
+
+The live searches vary with the repositories' response times. The screen
+imports and solves a model, so a larger model takes longer than this
+three-species one.

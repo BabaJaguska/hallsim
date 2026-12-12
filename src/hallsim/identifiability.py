@@ -158,6 +158,9 @@ class IdentifiabilityReport:
     fisher_diag: dict[str, float] = dataclasses.field(default_factory=dict)
     sigma: float = 1.0  # residual scale the uncertainties are in
     groups: list[ConfoundedGroup] = dataclasses.field(default_factory=list)
+    #: name -> the clamp bound its value sits on. There the bound holds the
+    #: value, and the verdict says only how hard the data pull at that point.
+    on_bound: dict[str, float] = dataclasses.field(default_factory=dict)
 
     @property
     def condition_number(self) -> float:
@@ -182,6 +185,7 @@ class IdentifiabilityReport:
             lines.append(
                 f"{n:<{w}}  {self.verdict[n]:<12}"
                 f"{self.rel_sensitivity[n]:>10.2e}{s_str:>10}"
+                + ("  on its bound" if n in self.on_bound else "")
             )
         cond = self.eigenvalues[-1] / max(self.eigenvalues[0], 1e-300)
         lines.append("")
@@ -212,6 +216,13 @@ class IdentifiabilityReport:
                 "signal dies."
             )
         practical = [n for n in self.names if self.verdict[n] == "practical"]
+        if self.on_bound:
+            lines.append(
+                "On a clamp bound ("
+                + ", ".join(f"{n} = {v:.4g}" for n, v in self.on_bound.items())
+                + "): the bound holds the value, so the fit did not settle "
+                "it; widen the clamp or fix the parameter."
+            )
         if self.recommended_freeze:
             lines.append(
                 "Recommended freeze (fix at literature value, refit rest): "
@@ -222,9 +233,31 @@ class IdentifiabilityReport:
                 f"No structural/confounded params; {len(practical)} weakly "
                 "constrained (prior-dominated): " + ", ".join(practical)
             )
+        elif self.on_bound:
+            lines.append(
+                "The fitted parameters away from a bound are locally "
+                "identifiable."
+            )
         else:
             lines.append("All fitted parameters are locally identifiable.")
         return "\n".join(lines)
+
+
+def values_on_a_bound(
+    problem, params: dict, names: list[str], rtol: float = 1e-6
+) -> dict[str, float]:
+    """``{name: bound}`` for each of ``names`` whose value in ``params``
+    equals one end of its clamp."""
+    out: dict[str, float] = {}
+    for name in names:
+        clamp = getattr(problem.scalar_fittables[name], "clamp", None)
+        if clamp is None:
+            continue
+        value = float(params[name])
+        for bound in clamp:
+            if abs(value - bound) <= rtol * abs(bound):
+                out[name] = float(bound)
+    return out
 
 
 def identifiability_report(
@@ -258,7 +291,7 @@ def identifiability_report(
     jac, names = sensitivity_jacobian(problem, params)
     if sigma is None:
         sigma = residual_scale(problem, params, n_fitted=len(names))
-    return report_from_jacobian(
+    report = report_from_jacobian(
         jac,
         names,
         struct_tol=struct_tol,
@@ -266,6 +299,8 @@ def identifiability_report(
         std_tol=std_tol,
         sigma=sigma,
     )
+    report.on_bound = values_on_a_bound(problem, params, names)
+    return report
 
 
 def report_from_jacobian(
@@ -603,6 +638,13 @@ def log_summary(report: IdentifiabilityReport, logger) -> None:
             "fit — %s; fix at literature values (see history.identifiability).",
             len(structural),
             ", ".join(structural),
+        )
+    if report.on_bound:
+        logger.warning(
+            "identifiability: %s ended on a clamp bound, which holds the "
+            "value in place of the data; widen the clamp or fix the "
+            "parameter.",
+            ", ".join(f"{n} = {v:.4g}" for n, v in report.on_bound.items()),
         )
     logger.info(
         "identifiability: %d/%d parameters data-identifiable, %d confounded "

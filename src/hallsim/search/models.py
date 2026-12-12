@@ -918,10 +918,26 @@ SOURCES = {
     "physiome": search_physiome,
 }
 
-#: Searched when no source is named. BioSimulations is asked by name only:
-#: its projects are BioModels deposits hosted again, which the BioModels
-#: search already returns, or archives no fetcher here reads.
-DEFAULT_SOURCES = tuple(s for s in SOURCES if s != "biosimulations")
+#: Searched when no source is named: the curated repository, which answers
+#: in a second or two.
+DEFAULT_SOURCES = ("biomodels",)
+
+#: What ``all`` names: every repository an importer can fetch from. Reading
+#: a Europe PMC hit means downloading the paper's supplement, so this is
+#: minutes where the default is seconds. BioSimulations is asked by name
+#: only: its projects are BioModels deposits hosted again, which the
+#: BioModels search already returns, or archives no fetcher here reads.
+ALL_SOURCES = tuple(s for s in SOURCES if s != "biosimulations")
+
+
+def named_sources(sources) -> list[str] | None:
+    """``sources`` with ``all`` spelled out as :data:`ALL_SOURCES`."""
+    if not sources:
+        return None
+    out: list[str] = []
+    for name in sources:
+        out.extend(ALL_SOURCES if name == "all" else (name,))
+    return list(dict.fromkeys(out))
 
 
 def search_for_model(
@@ -930,8 +946,9 @@ def search_for_model(
     sources: list[str] | None = None,
     **kwargs,
 ) -> list[ModelCandidate]:
-    """Search the repositories in ``sources`` for ``query``,
-    :data:`DEFAULT_SOURCES` when none is named.
+    """Search the repositories in ``sources`` for ``query``:
+    :data:`DEFAULT_SOURCES` when none is named, :data:`ALL_SOURCES` for
+    ``["all"]``.
 
     A source that errors is logged and skipped, so one repository being down
     does not abort a swarm run. Returns candidates in source-registration
@@ -940,7 +957,7 @@ def search_for_model(
     import time
     from concurrent.futures import ThreadPoolExecutor
 
-    names = sources if sources is not None else list(DEFAULT_SOURCES)
+    names = named_sources(sources) or list(DEFAULT_SOURCES)
     searches = {}
     for name in names:
         search = SOURCES.get(name)

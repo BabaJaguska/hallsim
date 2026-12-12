@@ -23,9 +23,10 @@ def test_all_sources_registered():
         "biosimulations",
         "physiome",
     }
-    assert set(models.SOURCES) - set(models.DEFAULT_SOURCES) == {
-        "biosimulations"
-    }
+    assert models.DEFAULT_SOURCES == ("biomodels",)
+    assert set(models.SOURCES) - set(models.ALL_SOURCES) == {"biosimulations"}
+    assert models.named_sources(None) is None
+    assert models.named_sources(["all", "jws"]) == list(models.ALL_SOURCES)
 
 
 def test_every_source_takes_query_and_limit():

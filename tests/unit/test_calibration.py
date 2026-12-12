@@ -1555,6 +1555,86 @@ class TestFitBlock:
             hist.best_loss, rel=1e-6
         )
 
+    def test_a_kinetic_rate_and_a_block_fit_on_one_loss(self):
+        """A mechanistic decay feeds a learned block; the decay's rate and
+        the block's weights are fittables of the same problem."""
+        import numpy as np
+        import pandas as pd
+
+        from hallsim.calibration import (
+            Arm,
+            CalibrationProblem,
+            Condition,
+            FitBlock,
+            FitParam,
+        )
+        from hallsim.composite import Composite
+        from hallsim.gene_reporters import trajectory_readouts
+        from hallsim.models.neuralode import NeuralODEProcess
+        from hallsim.process import Port, PortRole, Process
+
+        class Decay(Process):
+            rate: float = 0.1
+
+            def ports_schema(self):
+                return {
+                    "x": Port(
+                        role=PortRole.EVOLVED,
+                        default=2.0,
+                        units="dimensionless",
+                    )
+                }
+
+            def derivative(self, t, state):
+                return {"x": -self.rate * state["x"]}
+
+        true_rate = 0.4
+        ts = np.linspace(0.0, 5.0, 11)
+        x = 2.0 * np.exp(-true_rate * ts)
+        z = 2.0 * (np.exp(-true_rate * ts) - np.exp(-ts)) / (1.0 - true_rate)
+        comp = Composite(
+            processes={
+                "decay": Decay(),
+                "net": NeuralODEProcess(
+                    fields=["z"], input_fields=["x"], width=8, depth=1
+                ),
+            },
+            topology={
+                "decay": {"x": "pool/x"},
+                "net": {"state": ["pool/z"], "x": "pool/x"},
+            },
+            validate=False,
+            semantic_validation=False,
+        )
+        data = {
+            "obs": {
+                float(t): pd.Series({"pool/x": float(a), "pool/z": float(b)})
+                for t, a, b in zip(ts[1:], x[1:], z[1:])
+            }
+        }
+        problem = CalibrationProblem(
+            composite=comp,
+            readouts=trajectory_readouts("pool/x", "pool/z"),
+            conditions={"obs": Condition("obs", {})},
+            data=data,
+            arms={"obs": Arm("obs", reference=None)},
+            params={
+                "rate": FitParam("decay", "rate"),
+                "weights": FitBlock("net"),
+            },
+            fit_arms=["obs"],
+            t_end=5.0,
+            macro_dt=5.0,
+            n_save=11,
+        )
+        init = problem.initial_params()
+        before = float(problem.loss(init))
+        hist = problem.fit(steps=60, learning_rate=0.03)
+        best = hist.best_params
+        assert hist.best_loss < 0.25 * before
+        assert abs(float(best["rate"]) - true_rate) < 0.1
+        assert not jnp.allclose(best["weights"], init["weights"])
+
     def test_unknown_process_rejected(self):
         from hallsim.calibration import CalibrationProblem, FitBlock
 

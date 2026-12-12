@@ -129,6 +129,17 @@ class TestEndToEnd:
         assert rep.verdict["rate"] != "structural"  # rate does move the pool
         assert np.isfinite(rep.rel_sensitivity["rate"])
 
+    def test_a_value_on_its_clamp_bound_is_named(self):
+        problem = _toy_problem()
+        inside = identifiability_report(problem, {"rate": 0.3})
+        assert inside.on_bound == {}
+        assert "bound" not in str(inside)
+        held = identifiability_report(problem, {"rate": 5.0})
+        assert held.on_bound == {"rate": 5.0}
+        text = str(held)
+        assert "on its bound" in text and "rate = 5" in text
+        assert "All fitted parameters are locally identifiable" not in text
+
     def test_fit_attaches_identifiability_by_default(self):
         history = _toy_problem().fit(
             steps=2, learning_rate=0.05, verbose=False

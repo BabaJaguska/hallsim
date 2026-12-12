@@ -352,6 +352,25 @@ def test_a_driven_constant_reaches_the_stochastic_member(tmp_path):
     assert eager.stats["decay"]["num_events"] > 0
 
 
+def test_a_provider_supplies_a_driven_constant_from_the_start(tmp_path):
+    """A driven constant no ``y0`` entry carries is read from the provider
+    at the start of the run, as at every later event."""
+    path = tmp_path / "decay.xml"
+    path.write_text(textwrap.dedent(MODEL))
+    process = (
+        process_from_sbml(str(path), name="decay")
+        .as_stochastic()
+        .with_param_input("k", "k_in")
+    )
+    result = simulate_ssa(
+        process,
+        t_span=(0.0, 1.0),
+        seed=3,
+        input_provider=lambda t, state: {"k_in": 8.0},
+    )
+    assert result.reaction_indices.size > 0
+
+
 def test_saved_trajectory_carries_the_sampled_path_inside_a_window(tmp_path):
     """Several save points per macro window: each carries the count at that
     time, not the window-start value held across the window. Pure death

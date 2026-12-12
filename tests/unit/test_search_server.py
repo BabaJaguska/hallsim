@@ -85,10 +85,14 @@ def test_the_tools_are_thin_calls_into_the_search(monkeypatch):
     found = _call(mcp, "find_models", query="p53")
     (model,) = found["hits"]
     assert (model["source"], model["id"]) == ("biomodels", "BIOMD1")
-    assert found["notices"] == ["the jws index is from 2026-10-10"]
+    assert found["notices"] == []
+    wide = _call(mcp, "find_models", query="p53", sources=["all"])
+    assert wide["notices"] == ["the jws index is from 2026-10-10"]
     listed = _call(mcp, "sources")
     assert (
         listed["data_default"][0] == "omicsdi"
+        and "geo" in listed["data_default"]
+        and listed["models_default"] == ["biomodels"]
         and "biomodels" in listed["models"]
     )
     assert (

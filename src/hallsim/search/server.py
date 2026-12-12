@@ -26,6 +26,7 @@ from hallsim.search.datasets import (
 from hallsim.search.fetch import index_notice
 from hallsim.search.models import DEFAULT_SOURCES as MODEL_DEFAULT_SOURCES
 from hallsim.search.models import SOURCES as MODEL_SOURCES
+from hallsim.search.models import named_sources
 from hallsim.search.models import search_for_model
 
 
@@ -69,15 +70,17 @@ def build_server(name: str = "hallsim-search"):
     def find_models(
         query: str, limit: int = 10, sources: list[str] | None = None
     ) -> dict:
-        """Deposited models matching a query, across BioModels, JWS Online,
-        ModelDB, Physiome and Europe PMC supplements. ``sources`` names
-        the ones to ask, from ``sources()``. ``hits`` are the
-        deposits; ``notices`` says which sources answered from an index
-        past its time or have none on this machine yet, and so may be
-        missing recent deposits. The search itself never downloads one."""
+        """Deposited models matching a query. BioModels is asked by default;
+        ``sources=["all"]`` adds JWS Online, ModelDB, Physiome and Europe
+        PMC supplements, and ``sources`` can name any from ``sources()``.
+        ``hits`` are the deposits; ``notices`` says which sources answered
+        from an index past its time or have none on this machine yet, and
+        so may be missing recent deposits. The search itself never
+        downloads one."""
         hits = search_for_model(query, limit=limit, sources=sources)
         return answer(
-            [asdict(c) for c in hits], sources or MODEL_DEFAULT_SOURCES
+            [asdict(c) for c in hits],
+            named_sources(sources) or MODEL_DEFAULT_SOURCES,
         )
 
     @mcp.tool
@@ -90,8 +93,8 @@ def build_server(name: str = "hallsim-search"):
         """Datasets matching a query, each hit with its design: arms,
         control arm, timepoints, and whether the source states the design
         or it was read from sample titles. Default sources: OmicsDI (one
-        index over 29 repositories), Zenodo, GEO DataSets, the PEtab
-        benchmark collection and ENCODE; ``sources=["all"]`` asks every
+        index over 29 repositories), GEO series, Zenodo, GEO DataSets, the
+        PEtab benchmark collection and ENCODE; ``sources=["all"]`` asks every
         repository directly. A deposit several sources list comes back
         once. ``notices`` is as for ``find_models``."""
         names = list(SOURCES) if sources == ["all"] else sources

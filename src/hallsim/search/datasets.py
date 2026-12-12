@@ -2184,10 +2184,19 @@ SOURCES = {
 
 
 #: What a search asks when no source is named: the one index over the
-#: repositories, then the sources it does not carry — Zenodo, GEO's
+#: repositories; GEO's series directly, because GEO's own search returns
+#: series that the index holds and its search does not return for the same
+#: words; then the sources the index does not carry — Zenodo, GEO's
 #: curated DataSets, the PEtab collection, ENCODE. ``list(SOURCES)`` asks
 #: every repository directly.
-DEFAULT_SOURCES = ("omicsdi", "zenodo", "geo-datasets", "petab", "encode")
+DEFAULT_SOURCES = (
+    "omicsdi",
+    "geo",
+    "zenodo",
+    "geo-datasets",
+    "petab",
+    "encode",
+)
 
 
 def search_for_dataset(

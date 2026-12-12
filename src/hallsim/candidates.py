@@ -378,14 +378,14 @@ def search_species(
     sources=None,
     **kwargs,
 ) -> list[SpeciesRoles]:
-    """Search **every** repository for ``query`` and say what role
-    ``pattern`` plays in each hit.
+    """Search for ``query`` and say what role ``pattern`` plays in each
+    hit.
 
     The composable version of a text search: a hit is useful when the
     quantity takes part in its dynamics, whether the deposit supplies it or
-    is what a supplied quantity would drive. Defaults to all sources —
-    searching one repository and concluding the model does not exist is how
-    a candidate gets missed.
+    is what a supplied quantity would drive. BioModels is asked unless
+    ``sources`` names others; pass ``["all"]`` before concluding a model
+    does not exist, since one repository not holding it says little.
     """
     hits = search_for_model(query, limit=limit, sources=sources, **kwargs)
     return species_roles(hits, pattern, roles=roles)

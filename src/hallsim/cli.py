@@ -706,9 +706,9 @@ def _echo_neighbour(hit, roles=None):
 @click.option(
     "--sources",
     default=None,
-    help="Comma-separated repositories. Default: every one but "
-    "biosimulations, whose projects are BioModels deposits hosted again "
-    "or archives with no fetcher.",
+    help="Comma-separated repositories. Default: biomodels. `all` adds "
+    "jws, modeldb, physiome and europepmc, which takes minutes: reading a "
+    "Europe PMC hit downloads the paper's supplement.",
 )
 @click.option(
     "--screen/--no-screen",
@@ -746,7 +746,7 @@ def find_models(
     per_seed,
     graph,
 ):
-    """Search every repository for models in which a quantity takes part.
+    """Search for models in which a quantity takes part.
 
     A text search answers "is this deposit about IL6"; composing needs to
     know what the deposit does with IL6. Each hit is listed under the roles
@@ -776,7 +776,11 @@ def find_models(
     from collections import Counter
 
     from hallsim.candidates import ROLES, species_roles
-    from hallsim.search.models import search_for_model
+    from hallsim.search.models import (
+        DEFAULT_SOURCES,
+        named_sources,
+        search_for_model,
+    )
 
     src = sources.split(",") if sources else None
     seen, cands = set(), []
@@ -785,9 +789,11 @@ def find_models(
             if c.id not in seen:
                 seen.add(c.id)
                 cands.append(c)
+    asked = named_sources(src) or list(DEFAULT_SOURCES)
     click.echo(
         f"{len(cands)} distinct candidates from {len(query)} quer"
-        f"{'y' if len(query) == 1 else 'ies'}"
+        f"{'y' if len(query) == 1 else 'ies'}, asked of {', '.join(asked)}"
+        + ("" if src else " (`--sources all` asks the other repositories)")
     )
     wanted = tuple(roles) or ROLES
     rows = species_roles(cands, pattern, roles=wanted)
@@ -1036,7 +1042,8 @@ def mcp_server(http, port):
     "--source",
     "sources",
     multiple=True,
-    help="a repository to ask (default: all); repeatable",
+    help="a repository to ask; repeatable. Default: omicsdi, geo, zenodo, "
+    "geo-datasets, petab, encode. `all` asks every repository directly.",
 )
 @click.option(
     "--composite",
@@ -1059,8 +1066,10 @@ def mcp_server(http, port):
 def find_data(query, limit, organism, sources, composite, paper, check):
     """Search the data repositories for a time course to calibrate against.
 
-    Asks GEO, Zenodo, PRIDE, MetaboLights, Metabolomics Workbench,
-    ArrayExpress, the BioImage Archive and ENCODE. Every hit says what it
+    Asks the OmicsDI index over 29 repositories, GEO, Zenodo, the PEtab
+    benchmark collection and ENCODE; `--source all` asks every repository
+    directly, PRIDE, MetaboLights, Metabolomics Workbench, ArrayExpress and
+    the BioImage Archive among them. Every hit says what it
     measured, and how its samples are arranged as read from their titles:
     arms, a control arm when one is named, timepoints. With --composite the
     list is narrowed to what that composite carries, by ontology. With

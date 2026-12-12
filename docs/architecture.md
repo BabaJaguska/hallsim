@@ -293,8 +293,8 @@ Discover-then-import is two calls — the catalog is directly usable by an agent
 from hallsim.search.models import search_for_model
 from hallsim.sbml_import import process_from_sbml
 
-# The default repositories at once: BioModels, JWS Online, ModelDB,
-# Physiome and Europe PMC supplements; sources=[...] names others.
+# BioModels by default; sources=["all"] adds JWS Online, ModelDB,
+# Physiome and Europe PMC supplements.
 hits = search_for_model("genotoxic stress NFkB")   # -> [ModelCandidate, ...]
 proc = process_from_sbml(hits[0].id, name="dna_nfkb")   # fetch + generate
 ```

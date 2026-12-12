@@ -332,6 +332,16 @@ def _simulate_ssa_jax(
     )
 
 
+def _apply_provider(input_provider, time: float, state: dict) -> None:
+    """Write the provider's values for ``time`` into ``state``."""
+    updates = input_provider(time, dict(state))
+    if updates is None:
+        return
+    if not isinstance(updates, dict):
+        raise TypeError("input_provider must return a dict or None")
+    state.update({name: float(value) for name, value in updates.items()})
+
+
 def _simulate_ssa_with_provider(
     process,
     *,
@@ -355,13 +365,7 @@ def _simulate_ssa_with_provider(
     saved.append([state[name] for name in species])
 
     while time < end and len(event_indices) < max_events:
-        updates = input_provider(time, dict(state))
-        if updates is not None:
-            if not isinstance(updates, dict):
-                raise TypeError("input_provider must return a dict or None")
-            state.update(
-                {name: float(value) for name, value in updates.items()}
-            )
+        _apply_provider(input_provider, time, state)
         rates = jnp.asarray(process.reaction_propensities(time, state))
         total = float(jnp.sum(rates))
         if not bool(jnp.all(jnp.isfinite(rates))) or bool(jnp.any(rates < 0)):
@@ -455,6 +459,8 @@ def simulate_ssa(
     save_times = _save_grid(start, end, save_dt)
     key = jax.random.PRNGKey(seed) if key is None else key
     initial_state = {**inputs, **dict(zip(species, values))}
+    if input_provider is not None:
+        _apply_provider(input_provider, start, initial_state)
     rates = jnp.asarray(process.reaction_propensities(start, initial_state))
     if rates.shape != (len(channels),):
         raise ValueError(
