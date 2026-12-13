@@ -62,7 +62,7 @@ dependencies    = [
 [project.optional-dependencies]
 search = ["pypdf>=5"]
 
-# `supply mcp`: the search served as tools to Claude Code, Claude
+# `hallsim mcp`: the search and the screen served as tools to Claude Code, Claude
 # Desktop or any MCP client.
 mcp = ["fastmcp>=2"]
 
@@ -135,6 +135,7 @@ Repository    = "https://github.com/BabaJaguska/HallSim"
 Documentation = "https://github.com/BabaJaguska/HallSim#readme"
 
 [project.scripts]
+hallsim = "hallsim.cli:hallsim_cli"
 simulate = "hallsim.cli:simulate"
 supply = "hallsim.cli:supply"
 

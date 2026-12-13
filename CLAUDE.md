@@ -83,7 +83,7 @@ both are multi-hour runs against live repositories. Dated snapshots ship under
 folder's `PROVENANCE.md` first, and prefer these over a live search when the
 question is "which deposits exist and what is wrong with them".
 `hallsim.census_snapshots` reads them (`find_shipped_models`,
-`find_shipped_datasets`). `supply mcp` serves the search plus `species_roles`,
+`find_shipped_datasets`). `hallsim mcp` serves the search plus `species_roles`,
 `screen_model`, `analyze_composability`, `census_models` and
 `census_datasets` to any MCP client; composing and simulating stay in
 Python. `simulate composability MODEL MODEL ...` is the stage after the

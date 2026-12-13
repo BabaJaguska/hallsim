@@ -64,6 +64,17 @@ def supply(verbose, quiet):
         logging.getLogger("hallsim.search").setLevel(min(level, logging.INFO))
 
 
+@click.group("hallsim")
+@click.version_option(package_name="hallsim")
+def hallsim_cli():
+    """hallsim: `simulate` and `supply` under one name, and the server
+    that offers both to an AI assistant."""
+
+
+hallsim_cli.add_command(simulate)
+hallsim_cli.add_command(supply)
+
+
 @supply.command("mechanisms")
 @click.argument("symbols", nargs=-1)
 @click.option(
@@ -1012,7 +1023,7 @@ def discover(
         )
 
 
-@supply.command("mcp")
+@hallsim_cli.command("mcp")
 @click.option("--http", is_flag=True, help="serve over HTTP instead of stdio")
 @click.option("--port", type=int, default=8000, show_default=True)
 def mcp_server(http, port):
@@ -1021,12 +1032,12 @@ def mcp_server(http, port):
     role a species plays in a deposit), screen_model (import and screen a
     hit from any repository), analyze_composability (what two or more hits
     share, and whether they compose as they are), census_models and
-    census_datasets (the shipped census tables, offline). Register it in Claude Code with
-    `claude mcp add hallsim -- supply mcp`."""
+    census_datasets (the shipped census tables, offline). Register it in
+    Claude Code with `claude mcp add hallsim -- hallsim mcp`."""
     from hallsim.agent_tools import framework_tools
     from hallsim.search.server import build_server
 
-    mcp = framework_tools(build_server())
+    mcp = framework_tools(build_server("hallsim"))
 
     if http:
         mcp.run(transport="http", port=port)

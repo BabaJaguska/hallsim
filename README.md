@@ -66,8 +66,8 @@ print(result.get("pool/x").shape)
 5. **Calibrate** — `CalibrationProblem`, scored on held-out arms.
 
 `simulate demo --help` lists the worked examples, including one that composes
-three published SBML models and calibrates them against GEO data. `supply
-mcp` serves the search to any MCP client. `make test` runs the unit suite.
+three published SBML models and calibrates them against GEO data. `hallsim
+mcp` serves the search and the screen to any MCP client. `make test` runs the unit suite.
 
 ## License
 

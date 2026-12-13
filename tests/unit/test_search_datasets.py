@@ -284,14 +284,54 @@ def test_a_paper_lists_its_own_data(monkeypatch):
             }
         }
 
+    def cited_by(ids, *, dbfrom, db="gds"):
+        assert (list(ids), dbfrom, db) == (["16773083"], "pubmed", "gds")
+        return ["200248822", "200248823", "100017586"]
+
+    def summaries(*, ids, **_):
+        assert list(ids) == ["200248822", "200248823", "100017586"]
+        record = {
+            "gdsType": "Expression profiling by array",
+            "PubMedIds": [1, 16773083],
+            "n_samples": 63,
+        }
+        return [
+            {**record, "Accession": "GSE248822", "title": "time course"},
+            {**record, "Accession": "GSE248823", "title": "with rapamycin"},
+            {**record, "Accession": "GPL17586", "title": "a platform"},
+        ]
+
     monkeypatch.setattr(datasets, "get_json", fake)
+    monkeypatch.setattr(datasets, "elink", cited_by)
+    monkeypatch.setattr(datasets, "esummary", summaries)
     paper = datasets.paper_data("16773083")
     assert paper.has_data and paper.has_supplement and paper.pmcid == "PMC1"
     assert paper.biomodels == ("BIOMD0000000157",)
     assert paper.chemicals == (("chebi:15422", "ATP"),)
     kinds = {d.accession: d.measured.modality for d in paper.datasets}
-    assert kinds == {"S-EPMC1681500": "supplement", "GSE248823": "expression"}
+    assert kinds == {
+        "GSE248822": "expression",
+        "GSE248823": "expression",
+        "S-EPMC1681500": "supplement",
+    }
     assert all(d.pubmed == "16773083" for d in paper.datasets)
+    # the series GEO links keeps its own record, not the bare data link
+    linked = {d.accession: d for d in paper.datasets}["GSE248823"]
+    assert (linked.title, linked.n_samples) == ("with rapamycin", 63)
+
+
+def test_a_paper_keeps_its_links_when_geo_does_not_answer(monkeypatch):
+    def fake(url, params, timeout):
+        if url.endswith("/search"):
+            return {"resultList": {"result": [{"pmcid": "PMC1"}]}}
+        return {"dataLinkList": {"Category": []}}
+
+    def down(ids, **_):
+        raise OSError("no route to NCBI")
+
+    monkeypatch.setattr(datasets, "get_json", fake)
+    monkeypatch.setattr(datasets, "elink", down)
+    assert datasets.paper_data("16773083").datasets == ()
 
 
 def test_perturbations_resolve_structurally(monkeypatch, tmp_path):

@@ -208,19 +208,20 @@ can be run on its models directly.
 Screen one model on its own:
 
 ```bash
-simulate screen 157
+simulate screen 582
 ```
 
 ```
-[FLAG] 157
-  3 species, 9 params, annot 67%, ‖f(y0)‖/‖y0‖ 1.32
-  flags: set to exactly zero in the deposit: alpha_x — a term at zero was put there by someone, and a relative handle on one cannot move it; IC is not a rest state (‖f(y0)‖/‖y0‖ = 1.32) — most of the run is relaxation; tolerance-sensitive (0.373 peak-relative between rtol 1e-03 and 1e-07) — integrate at rtol <= 1e-07; on a limit cycle this is usually phase drift rather than an unstable trajectory
-  biomodel_157: TOLERANCE-SENSITIVE                    max|y|=1.07  tol-rel-diff=0.373  [rtol 1e-03 vs 1e-07 disagree by 37%]
+[FLAG] 582
+  37 species, 59 params, annot 65%, ‖f(y0)‖/‖y0‖ 1.59e+03
+  flags: IC is not a rest state (‖f(y0)‖/‖y0‖ = 1.59e+03) — most of the run is relaxation; nothing in this composite reads biomodel_582/Nil, and they outgrow every state it does read, so their growth is by construction and is not counted as divergence — wire a reader before treating one as an output; not at rest: tau=0.000148
+  biomodel_582: NOT-AT-REST                            max|y|=6.99e+05  tol-rel-diff=0.0264  [biomodel_582/Mitophagy moves 100% in 0.000148 vs a 0.025 save step (a time-dependent term is live at t=0, so this includes the stimulus)]
 ```
 
-A flag is advice on how to use the model, not a rejection. The p53
-oscillator runs; its trajectory depends on the solver tolerance, so it is
-integrated at a tight one, and it does not start at rest.
+A flag is advice on how to use the model, not a rejection. The Dalle Pezze
+model runs. Its published starting values are not a steady state, so a run
+begins with the model settling, and the user decides whether to equilibrate
+it first. `Nil` is the model's sink species, which only accumulates.
 
 Check what the three models share and whether they compose as deposited:
 
@@ -271,7 +272,7 @@ the options of each. The walkthrough's own command has further modes
 
 ## Using hallsim from an AI assistant
 
-`supply mcp` starts a [Model Context Protocol](https://modelcontextprotocol.io)
+`hallsim mcp` starts a [Model Context Protocol](https://modelcontextprotocol.io)
 server. It hands an assistant four things as tools it can call: the model
 search, the data search, the per-model screen and the composability
 analysis. No language model runs inside hallsim. The assistant is whichever
@@ -290,11 +291,12 @@ pip install -e ".[mcp]"
 **Claude Code.** Register the server once:
 
 ```bash
-claude mcp add hallsim -- supply mcp
+claude mcp add hallsim -- hallsim mcp
 ```
 
-Claude Code then starts `supply mcp` itself at the beginning of a session
-and talks to it over stdio. `claude mcp list` shows the registered servers.
+Claude Code then starts `hallsim mcp` itself at the beginning of a session
+and talks to it over stdio. `claude mcp list` shows whether the server
+connects, and `/mcp` inside a session lists its tools.
 
 **Claude Desktop.** Add the server to `claude_desktop_config.json`
 (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on
@@ -304,7 +306,7 @@ Windows) and restart the application:
 {
   "mcpServers": {
     "hallsim": {
-      "command": "supply",
+      "command": "hallsim",
       "args": ["mcp"]
     }
   }
@@ -312,52 +314,18 @@ Windows) and restart the application:
 ```
 
 Claude Desktop does not read the shell's `PATH`, so give `command` the full
-path that `which supply` prints.
+path that `which hallsim` prints.
 
-**Any other MCP client.** Over stdio, the client launches `supply mcp` as a
+**Any other MCP client.** Over stdio, the client launches `hallsim mcp` as a
 subprocess; the block above is the usual way to say so. Over HTTP, start the
 server yourself and point the client at its address:
 
 ```bash
-supply mcp --http --port 8000
+hallsim mcp --http --port 8000
 ```
 
 This serves the same tools at `http://127.0.0.1:8000/mcp`. In Claude Code
 that is `claude mcp add --transport http hallsim http://127.0.0.1:8000/mcp`.
-
-To check the connection without an assistant, list the tools from Python:
-
-```python
-import asyncio
-from fastmcp import Client
-
-config = {"mcpServers": {"hallsim": {"command": "supply", "args": ["mcp"]}}}
-
-
-async def main():
-    async with Client(config) as client:
-        for tool in await client.list_tools():
-            print(tool.name)
-        result = await client.call_tool("sources", {})
-        print(result.data["data_default"])
-
-
-asyncio.run(main())
-```
-
-```
-find_models
-find_data
-dataset_design
-paper_datasets
-sources
-species_roles
-screen_model
-analyze_composability
-census_models
-census_datasets
-['omicsdi', 'geo', 'zenodo', 'geo-datasets', 'petab', 'encode']
-```
 
 ### The tools
 
@@ -382,9 +350,9 @@ call it and with which arguments.
 
 The session below retraces how the models and the dataset of the
 walkthrough above could be found, one request at a time. Each step gives the
-kind of request a user types, the tool call it leads to, and the result. The
-results were recorded by sending these calls from a scripted MCP client, so
-they are what the server returns; which call an assistant chooses for a
+kind of request a user types, the tool the assistant calls for it, and the
+result. The results were recorded by calling the tools from a script, so
+they are what the server returns; which tool an assistant chooses for a
 request, and how it words its reply, depends on the assistant. Results are
 trimmed: `…` marks omitted fields and entries, and lists of hits are shown
 as tables.
@@ -393,7 +361,7 @@ as tables.
 
 > Which model and data repositories can you search?
 
-`sources` with no arguments:
+The assistant calls `sources`:
 
 ```json
 {
@@ -408,131 +376,74 @@ as tables.
 
 #### 2. Find a model
 
-> Find me a published model of the p53–Mdm2 oscillator.
+> Find me a published model of cellular senescence with mitochondrial
+> dysfunction.
 
-```json
-{"tool": "find_models", "arguments": {"query": "p53 Mdm2 oscillations", "limit": 10}}
-```
-
-Ten hits come back, all from BioModels, the repository asked by default.
-`"sources": ["all"]` adds JWS Online, ModelDB, Physiome and Europe PMC
-supplements, with `limit` applied to each repository.
+The assistant calls `find_models`. Five hits come back, all from BioModels,
+the repository searched by default. Asking for every repository adds JWS
+Online, ModelDB, Physiome and Europe PMC supplements.
 
 | source | id | name | curated |
 |---|---|---|---|
-| biomodels | MODEL2005130001 | Ma2005-digital response of p53 to DNA damage-ATM Activation Module | false |
-| biomodels | BIOMD0000000155 | Zatorsky2006_p53_Model6 | true |
-| biomodels | BIOMD0000000154 | Zatorsky2006_p53_Model3 | true |
-| biomodels | BIOMD0000000157 | Zatorsky2006_p53_Model4 | true |
-| biomodels | BIOMD0000000156 | Zatorsky2006_p53_Model5 | true |
-| biomodels | BIOMD0000000189 | Proctor2008 - p53/Mdm2 circuit - p53 stablisation by p14ARF | true |
-| … | | | |
+| biomodels | BIOMD0000000582 | DallePezze2014 - Cellular senescene-induced mitochondrial dysfunction | true |
+| biomodels | MODEL1608250000 | Cardiomyocyte Telomere Damage | false |
+| biomodels | MODEL1608250001 | Cardiomyocyte Telomere Damage by ROS without Cell Division | false |
+| biomodels | MODEL2312140001 | Sizek2023 - Mitochondrial Dysfunction-Associated Senescence (MiDAS) with cell cycle and apoptosis | false |
+| biomodels | BIOMD0000000287 | Passos2010_DNAdamage_CellularSenescence | true |
 
-Geva-Zatorsky 2006 deposited six variants of the oscillator, which is why
-the same paper fills most of the list.
+#### 3. Screen the hits
 
-#### 3. Choose among the variants, offline
+> Screen those five models.
 
-> Which p53 models are in the census that ships with hallsim, and how far
-> does each get through the screen?
+The assistant calls `screen_model` once per model:
 
-```json
-{"tool": "census_models", "arguments": {"pattern": "p53", "kind": "ode", "limit": 10}}
-```
+| model | status | what the screen says |
+|---|---|---|
+| BIOMD0000000582 | flag | does not start at rest; its sink species grows by construction |
+| MODEL1608250000 | flag | no ontology identifiers; no declared time unit; does not start at rest; tolerance-sensitive; still growing at the end of the run |
+| MODEL1608250001 | flag | ten rates are zero in the deposit; no ontology identifiers; no declared time unit |
+| MODEL2312140001 | reject | a Boolean model, with no rate laws to integrate |
+| BIOMD0000000287 | flag | carries its own treatment protocol; no declared time unit |
 
-The answer names the snapshot (`"snapshot": "2026-09-28"`), counts every
-match (`"n_matching": 23`) and returns the first ten rows. Three of the
-Geva-Zatorsky variants among them:
+A reject is a model that does not import or gives no usable trajectory. A
+flag is advice on how to use one that does. The walkthrough uses the first
+hit, BIOMD0000000582. Its flag says to decide whether to equilibrate the
+model before applying a treatment.
 
-| accession | name | stage | status | how |
-|---|---|---|---|---|
-| BIOMD0000000156 | Zatorsky2006_p53_Model5 | at_rest | flag | equilibrate before applying the experiment |
-| BIOMD0000000157 | Zatorsky2006_p53_Model4 | at_rest | flag | integrate at the tolerance the screen names; equilibrate before applying the experiment |
-| BIOMD0000000159 | Zatorsky2006_p53_Model1 | pass | pass | |
+#### 4. What the models produce
 
-`stage` is the first gate a deposit did not clear and `how` says what would
-clear it; `pass` is the best outcome. The walkthrough uses variant 4,
-BIOMD0000000157.
+> In the two curated hits, what does each model do with DNA damage, ROS and
+> mTORC1: produce them, consume them, or only read them?
 
-#### 4. What the model does with p53
-
-> In those hits, what does each model do with p53 and Mdm2: produce them,
-> consume them, or only read them?
-
-```json
-{"tool": "species_roles",
- "arguments": {"model_ids": ["BIOMD0000000157", "BIOMD0000000154", "BIOMD0000000189"],
-               "pattern": "p53|mdm2"}}
-```
+The assistant calls `species_roles` on the two:
 
 ```json
 [
-  {"model_id": "BIOMD0000000157", "status": "match",
-   "roles": [["Mdm2", ["produces", "consumes", "reads"]],
-             ["p53", ["produces", "consumes", "reads"]],
-             ["precursor Mdm2", ["produces", "consumes"]]],
-   "n_species": 3, "n_reactions": 6, "note": ""},
-  {"model_id": "BIOMD0000000154", "status": "match",
-   "roles": [["Mdm2", ["produces", "consumes", "reads"]],
-             ["p53", ["produces", "consumes", "reads"]]],
-   "n_species": 2, "n_reactions": 5, "note": ""},
-  {"model_id": "BIOMD0000000189", "status": "match",
-   "roles": [["ARF_Mdm2", ["produces", "consumes"]],
-             ["Mdm2", ["produces", "consumes"]],
-             …
-             ["p53", ["produces", "consumes"]],
-             …],
-   "n_species": 18, "n_reactions": 14, "note": ""}
+  {"model_id": "BIOMD0000000582", "status": "match",
+   "roles": [["DNA_damage", ["produces", "consumes", "reads"]],
+             ["ROS", ["produces", "consumes", "reads"]],
+             ["mTORC1", ["produces", "consumes", "reads"]],
+             ["mTORC1_pS2448", ["produces", "consumes", "reads"]]],
+   "n_species": 40, "n_reactions": 41, "note": ""},
+  {"model_id": "BIOMD0000000287", "status": "match",
+   "roles": [["ROS", ["produces", "consumes"]],
+             ["basalROS", ["produces", "consumes"]]],
+   "n_species": 23, "n_reactions": 37, "note": ""}
 ]
 ```
 
-`pattern` is a regular expression matched against species ids and names.
-All three deposits produce p53 themselves. A deposit that only read a
-quantity would be the downstream half of a composite, and whatever produces
-that quantity the edge to attach.
+Dalle Pezze 2014 produces all three itself, and Passos 2010 carries only
+ROS. A deposit that only read a quantity would be the downstream half of a
+composite, and whatever produces that quantity the edge to attach.
 
-#### 5. Screen the model on its own
+#### 5. Check what the models share
 
-> Screen the Geva-Zatorsky model on its own before I use it.
+> I want to join BIOMD0000000582 with the Geva-Zatorsky 2006 p53 oscillator
+> (BIOMD0000000157) and the Proctor 2007 protein homeostasis model
+> (BIOMD0000000105). What do the three share, and do they compose as
+> deposited?
 
-```json
-{"tool": "screen_model", "arguments": {"model_id": "BIOMD0000000157"}}
-```
-
-```json
-{
-  "name": "BIOMD0000000157",
-  "status": "flag",
-  "escalate": true,
-  "blockers": [],
-  "flags": [
-    "set to exactly zero in the deposit: alpha_x — a term at zero was put there by someone, and a relative handle on one cannot move it",
-    "IC is not a rest state (‖f(y0)‖/‖y0‖ = 1.32) — most of the run is relaxation",
-    "tolerance-sensitive (0.373 peak-relative between rtol 1e-03 and 1e-07) — integrate at rtol <= 1e-07; on a limit cycle this is usually phase drift rather than an unstable trajectory"
-  ],
-  "n_species": 3,
-  "n_parameters": 9,
-  "time_unit_declared": true,
-  "annotation_coverage": 0.6666666666666666,
-  "rest_residual": 1.318507314527128,
-  "screen": "             m: TOLERANCE-SENSITIVE                    max|y|=1.07  tol-rel-diff=0.373  [rtol 1e-03 vs 1e-07 disagree by 37%]"
-}
-```
-
-This is the verdict `simulate screen 157` prints in step 5 of the
-walkthrough, as data. A flag is advice on how to use the model: integrate
-it at a tight tolerance, and decide whether to equilibrate it first.
-
-#### 6. Check what the models share
-
-> I want to join it with the Dalle Pezze 2014 senescence model and the
-> Proctor 2007 protein homeostasis model. What do the three share, and do
-> they compose as deposited?
-
-```json
-{"tool": "analyze_composability",
- "arguments": {"models": ["BIOMD0000000582", "BIOMD0000000157", "BIOMD0000000105"]}}
-```
+The assistant calls `analyze_composability` on the three deposits:
 
 ```json
 {
@@ -558,45 +469,39 @@ it at a tight tolerance, and decide whether to equilibrate it first.
 
 `identified` gives, per model, the paths carrying an `is` annotation out of
 all its paths: 2 of 37, 0 of 3 and 0 of 35. `matches` is empty: no species
-is annotated
-as the same entity in two of the models, so there is nothing to merge and
-`suggested_rewire` is empty. Both ROS pools carry the same ChEBI term under
+is annotated as the same entity in two of the models, so there is nothing
+to merge and `suggested_rewire` is empty. Both ROS pools carry the same ChEBI term under
 different qualifiers, which is reported under `related` and never merged.
 The error says the three models count time in seconds, hours and days. The
 assistant now knows what the composite has to do: put the models on one
 clock, and join them by coupling edges, each a stated mechanism.
 
-#### 7. Find data
+#### 6. Find data
 
 > Is there expression data in GEO on etoposide-induced senescence in human
 > fibroblasts, ideally with rapamycin?
 
-```json
-{"tool": "find_data",
- "arguments": {"query": "etoposide induced senescence fibroblasts rapamycin",
-               "limit": 10, "organism": "Homo sapiens", "sources": ["geo"]}}
-```
-
-`sources` names the repositories to ask. Without it the default set from
-step 1 is asked; `["geo"]` asks GEO for its series directly and `["all"]`
-asks every repository.
+The assistant calls `find_data`. The request names GEO, so only GEO is
+searched. A request that names no repository searches the default
+repositories listed in step 1.
 
 | source | accession | title | n_samples | platform | pubmed | design_summary |
 |---|---|---|---|---|---|---|
 | geo | GSE248824 | Glycerol-3-phosphate and Phosphoethanolamine homeostatic switch triggers senescence by rewiring lipid metabolism | 83 | GPL17586 | 38409325 | 17 arms, 6 timepoints h |
 | geo | GSE248823 | Glycerol-3-phosphate and Phosphoethanolamine homeostatic switch triggers senescence by rewiring lipid metabolism II | 20 | GPL17586 | 38409325 | 4 arms, 3 timepoints d |
 
+Both come from the same paper. The first is a SuperSeries that holds all
+of the paper's experiments, and the second, GSE248823, is the one of them
+with the rapamycin condition, which is the dataset the walkthrough uses.
 Each hit also carries its sample titles, its summary and the design read
 from them.
 
-#### 8. Read the design
+#### 7. Read the design
 
 > What is the design of GSE248823: which arms, which control, which
 > timepoints?
 
-```json
-{"tool": "dataset_design", "arguments": {"accession": "GSE248823"}}
-```
+The assistant calls `dataset_design`:
 
 ```json
 {
@@ -631,33 +536,12 @@ The arms and days are read from the sample titles. The titles name no
 control arm, so `control` is null: the baseline is day 0 of the etoposide
 arm, which is what the walkthrough reads each condition against.
 
-#### 9. Check that a reader opens it
-
-> Which etoposide time courses in the shipped census can a reader open?
-
-```json
-{"tool": "census_datasets",
- "arguments": {"pattern": "etoposide", "organism": "Homo sapiens", "contrast": "dynamics"}}
-```
-
-Seven rows match in the `2026-09-28` snapshot. Three of them:
-
-| accession | n_samples | n_arms | n_timepoints | time_unit | contrast_kind | design_recovered | loader |
-|---|---|---|---|---|---|---|---|
-| GSE223762 | 54 | 17 | 3 | h | dynamics | True | counts-file |
-| GSE248824 | 83 | 17 | 6 | h | dynamics | True | series-matrix |
-| GSE248823 | 20 | 4 | 3 | d | dynamics | True | series-matrix |
-
-`loader` names the reader that opens the deposit.
-
-#### 10. Follow the papers
+#### 8. Follow the papers
 
 > What data and models does the Dalle Pezze 2014 paper itself deposit or
 > cite?
 
-```json
-{"tool": "paper_datasets", "arguments": {"pubmed": "25166345"}}
-```
+The assistant calls `paper_datasets`:
 
 ```json
 {
@@ -673,35 +557,17 @@ Seven rows match in the `2026-09-28` snapshot. Three of them:
 }
 ```
 
+This is the paper of the model, not of the GEO dataset, which comes from a
+different study. From the answer the assistant reports that the model's
+paper deposited no dataset in a public repository: the measurements the
+model was built on are in the article's supplementary files. The one model
+it deposited in BioModels is BIOMD0000000582, the model found in step 2.
+
 #### From here on, Python
 
-The session ends with three screened models, what they share, and a dataset
-with a known design. Building the composite from them, calibrating it and
+The session ends with the models chosen and screened, what they share, and
+a dataset with a known design. Building the composite from them, calibrating it and
 simulating it are Python: [`models/multi_hallmark.py`](models/multi_hallmark.py)
 is that composite for these three models, and steps 2 and 3 of the
 walkthrough run it. A coding assistant writes and runs that code in the
 same session in which it called the tools.
-
-### Wall times
-
-Measured over repeated runs of the session above on a laptop, with the
-public repositories answering live and the three models already downloaded
-to the local cache. The first call that needs a deposit also downloads it.
-
-| Call | Wall time |
-|---|---|
-| Start the server and connect over stdio | 1.3–2.0 s |
-| `sources` | under 0.1 s |
-| `find_models` (the query above) | 0.9–1.2 s |
-| `census_models` | under 0.1 s |
-| `species_roles` (three deposits) | 3.9–11.4 s |
-| `screen_model` (BIOMD0000000157) | 1.0–2.3 s |
-| `analyze_composability` (three models) | 0.2 s |
-| `find_data` from GEO | 0.6–0.7 s |
-| `dataset_design` | 0.6–0.8 s |
-| `census_datasets` | 0.3–0.4 s |
-| `paper_datasets` | 1.5–8.1 s |
-
-The live searches vary with the repositories' response times. The screen
-imports and solves a model, so a larger model takes longer than this
-three-species one.

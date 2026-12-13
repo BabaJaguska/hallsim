@@ -8,8 +8,8 @@ BioStudies; NASA's OSDR is enumerated whole. Each hit says what kind of
 data it is, what it measured (:class:`Measured`) and how its samples are
 arranged (:class:`Design`, read from the sample titles by
 :func:`parse_design`: arms, a control arm when one is named, timepoints).
-:func:`datasets_of` lists a paper's own data through Europe PMC, which is
-the quantity its model was built to predict. :func:`resolve_perturbation`
+:func:`datasets_of` lists a paper's own data through GEO's link from the
+paper and Europe PMC, which is the quantity its model was built to predict. :func:`resolve_perturbation`
 turns an arm label into a ChEBI id and its targets, or a gene into its
 UniProt accession. :func:`platform_head` reads an expression platform's
 table head so a hit can be checked against a loader before anything
@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pandas as pd
@@ -723,6 +723,25 @@ def esummary(
     return retrying(call)
 
 
+def elink(ids, *, dbfrom: str, db: str = "gds") -> list[str]:
+    """E-utilities links: the ``db`` records NCBI links to ``ids`` of
+    ``dbfrom``, as document ids."""
+    Entrez = _entrez()
+
+    def call():
+        with Entrez.elink(
+            dbfrom=dbfrom, db=db, id=",".join(str(i) for i in ids)
+        ) as handle:
+            return Entrez.read(handle)
+
+    return [
+        str(link["Id"])
+        for linkset in retrying(call)
+        for linked in linkset.get("LinkSetDb", [])
+        for link in linked["Link"]
+    ]
+
+
 def _geo_candidates(records) -> list[DatasetCandidate]:
     out = []
     for r in records:
@@ -776,6 +795,20 @@ def search_geo(
 def geo_summaries(uids, *, timeout: float = 30.0) -> list[DatasetCandidate]:
     """The series behind GEO document ids, one summary call."""
     return _geo_candidates(esummary(ids=uids))
+
+
+def geo_of_paper(pubmed, *, timeout: float = 30.0) -> list[DatasetCandidate]:
+    """The GEO series whose records cite a paper. GEO keeps this link on
+    the series, so it holds a paper's own deposits whether or not the
+    paper's text names them."""
+    uids = elink([str(pubmed).strip()], dbfrom="pubmed")
+    if not uids:
+        return []
+    return [
+        hit
+        for hit in geo_summaries(uids, timeout=timeout)
+        if hit.accession.startswith("GSE")
+    ]
 
 
 def geo_by_accession(
@@ -2427,7 +2460,8 @@ def iter_bioimages(*, page: int = 100, timeout: float = 30.0):
 def paper_data(
     pubmed, *, with_files: bool = False, timeout: float = 30.0
 ) -> PaperData:
-    """Europe PMC's view of one paper: flags from its record, data links."""
+    """One paper's data: the GEO series that cite it, then Europe PMC's
+    flags from its record and its data links."""
     pmid = str(pubmed).strip()
     core = get_json(
         f"{EUROPEPMC}/search",
@@ -2444,6 +2478,11 @@ def paper_data(
         f"{EUROPEPMC}/MED/{pmid}/datalinks", {"format": "json"}, timeout
     )
     datasets: dict[str, DatasetCandidate] = {}
+    try:
+        for series in geo_of_paper(pmid, timeout=timeout):
+            datasets[series.accession] = replace(series, pubmed=pmid)
+    except Exception as exc:  # noqa: BLE001 - NCBI down; the links remain
+        log.warning("GEO series citing PMID %s not read (%s)", pmid, exc)
     chemicals, biomodels = [], []
     for category, ident, title in _links(links):
         if category.lower().startswith(

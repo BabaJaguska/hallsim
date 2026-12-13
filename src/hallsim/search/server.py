@@ -4,7 +4,7 @@
 :func:`build_server` returns a FastMCP server with ``find_models``,
 ``find_data``, ``dataset_design``, ``paper_datasets`` and ``sources``,
 each a thin call into the search package that returns plain
-dictionaries. ``supply mcp`` serves it over stdio for Claude Code or
+dictionaries. ``hallsim mcp`` serves it over stdio for Claude Code or
 Claude Desktop with :func:`hallsim.agent_tools.framework_tools` added, and
 anything that speaks MCP can register it. Needs the ``mcp`` extra.
 """

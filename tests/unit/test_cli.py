@@ -258,3 +258,13 @@ def test_composability_reports_on_two_local_models(tmp_path):
     assert "Validation: 0 error(s)" in result.output
     alone = runner.invoke(simulate, ["composability", paths[0]])
     assert alone.exit_code != 0 and "two or more" in alone.output
+
+
+def test_the_server_starts_from_the_command_named_after_the_project():
+    from hallsim.cli import hallsim_cli
+
+    assert set(hallsim_cli.commands) == {"mcp", "simulate", "supply"}
+    assert "mcp" not in supply.commands
+    result = CliRunner().invoke(hallsim_cli, ["mcp", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "hallsim mcp" in result.output
