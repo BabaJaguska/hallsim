@@ -1,29 +1,95 @@
 # Demos
 
-Worked examples of hallsim. Start with the walkthrough: it reproduces the
-demonstration in the paper with three commands. The other demos are listed
+Use examples of hallsim. 
+The walkthrough reproduces the
+demonstration in the paper that introduces the framework (Belic M, Furman D, 'An AI-ready compositional framework for mechanistic aging research and in silico intervention testing.', 2026).
+Several other demos are listed
 after it, and the last section connects an AI assistant to hallsim and shows
 what it can do there.
 
-Every command runs from the repository root after `make install`. Under
+Every command runs from the repository root after `make install` (or `pip install hallsim`). Under
 [uv](https://docs.astral.sh/uv/), put `uv run` in front of each command
 instead.
 
-## Walkthrough: the paper's demonstration
+## Walkthrough: multi-hallmark demo composite
 
 Three published models are composed into one system, simulated under
 etoposide-induced senescence with and without rapamycin, and compared with
 gene expression measured in human fibroblasts.
 
-| | |
-|---|---|
-| Models | Dalle Pezze 2014 ([BIOMD0000000582](https://www.ebi.ac.uk/biomodels/BIOMD0000000582): mTOR signalling, DNA damage, senescence markers), Geva-Zatorsky 2006 ([BIOMD0000000157](https://www.ebi.ac.uk/biomodels/BIOMD0000000157): the p53–Mdm2 oscillator), Proctor 2007 ([BIOMD0000000105](https://www.ebi.ac.uk/biomodels/BIOMD0000000105): protein homeostasis) |
-| Data | [GSE248823](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE248823): WI-38 fibroblasts on Affymetrix HTA 2.0 arrays, two replicates per condition. Etoposide for two days, sampled on days 0, 7 and 14; the same with rapamycin from day 2, sampled on days 7 and 14 |
-| Composite | [`models/multi_hallmark.py`](models/multi_hallmark.py) |
-| Script | [`multi_hallmark_calibrate.py`](multi_hallmark_calibrate.py) |
+### The models
 
-The dataset, the sample mapping and the calibration method are described in
-[docs/calibration.md](../docs/calibration.md#the-demo-dataset--gse248823).
+Each model is imported as SBML from its BioModels deposit.
+
+- **Dalle Pezze et al. 2014**
+  ([BIOMD0000000582](https://www.ebi.ac.uk/biomodels/BIOMD0000000582),
+  *PLoS Comput Biol* 10:e1003728). Pathways to cellular senescence in
+  irradiated human fibroblasts: DNA damage and its repair, signalling
+  through mTORC1, AMPK, Akt and FoxO3a, mitochondrial function and ROS, and
+  the senescence markers CDKN1A (p21) and SA-β-gal. Time is in days. In the
+  composite it carries the DNA damage, the nutrient sensing and the
+  senescence markers. Etoposide acts on its DNA damage rate and rapamycin
+  on its mTORC1 phosphorylation rate.
+- **Geva-Zatorsky et al. 2006**
+  ([BIOMD0000000157](https://www.ebi.ac.uk/biomodels/BIOMD0000000157),
+  *Mol Syst Biol* 2:2006.0033). The p53–Mdm2 negative feedback loop, whose
+  pulses of p53 its authors fitted to single irradiated cells. Three
+  species: p53, an Mdm2 precursor that stands for the transcript, and Mdm2.
+  Time is in hours. The model describes damaged cells only: it has no
+  damage input and pulses at its published parameters. In the composite,
+  the coupling from DNA damage in the first model is what switches its
+  pulses on.
+- **Proctor et al. 2007**
+  ([BIOMD0000000105](https://www.ebi.ac.uk/biomodels/BIOMD0000000105),
+  *BMC Syst Biol* 1:17). The ubiquitin–proteasome system: native protein is
+  misfolded by ROS, then refolded, ubiquitinated and degraded by the
+  proteasome, or aggregated. Time is in seconds. In the composite it
+  carries protein homeostasis.
+
+The models are joined by four coupling edges, defined in
+[`models/multi_hallmark.py`](models/multi_hallmark.py). Three state a
+mechanism taken from the literature, and the fourth joins the ROS pools of
+two models into one:
+
+| From | To | Mechanism |
+|---|---|---|
+| DNA damage (Dalle Pezze) | p53 degradation (Geva-Zatorsky) | Damage stabilises p53, which starts the pulses |
+| p53 (Geva-Zatorsky) | CDKN1A (Dalle Pezze) | p53 induces CDKN1A |
+| ROS (Dalle Pezze) | ROS (Proctor) | One ROS pool, read by the misfolding rate |
+| Active mTORC1 (Dalle Pezze) | Protein synthesis (Proctor) | mTORC1 drives protein synthesis |
+
+### The data
+
+[GSE248823](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE248823),
+from Tighanimine et al. 2024 (*Nature Metabolism* 6:323–342). WI-38 human
+fibroblasts were made senescent with etoposide at 20 µM for two days, after
+which the drug was washed out. In the rapamycin condition, rapamycin at
+20 nM was added at the washout on day 2 and kept in the medium until
+harvest. Expression was measured on Affymetrix Human Transcriptome Array
+2.0, with two replicates per condition and day. The series also holds
+RAS-induced senescence, which the walkthrough does not use.
+
+| Condition | Sampled on | Role in the walkthrough |
+|---|---|---|
+| Etoposide | days 0, 7 and 14 | Calibration |
+| Etoposide + rapamycin | days 7 and 14 | Test |
+
+Array values are log2 intensities. The two replicates are averaged and each
+gene is expressed as its log2 fold change from day 0 of the etoposide
+condition. Day 0 is the baseline for both conditions, because rapamycin is
+not added until day 2. The composite is simulated under the same protocol
+and read the same way, as fold change from its own day 0.
+
+Six genes are compared, each with the model quantity that stands for it:
+
+| Gene | Model quantity | Store path |
+|---|---|---|
+| CDKN1A | CDKN1A (p21) in Dalle Pezze | `dp14/CDKN1A` |
+| GLB1 | SA-β-gal in Dalle Pezze | `dp14/SA_beta_gal` |
+| BNIP3 | Active FoxO3a in Dalle Pezze, of which BNIP3 is a target | `dp14/FoxO3a` |
+| DDB2 | Amplitude of the p53 pulses in Geva-Zatorsky; DDB2 is a p53 target | `gz06/x` |
+| MDM2 | Amplitude of the Mdm2 precursor in Geva-Zatorsky | `gz06/y0` |
+| HSPA1A | Misfolded protein in Proctor, the load HSP70 responds to | `p07/MisP` |
 
 ### 1. Download the data
 
@@ -51,19 +117,23 @@ genes with the measured one. One block is printed per condition and day:
 
 ```
 DDIS_vs_ctrl@t7: sign agreement = 100.0% (6/6), Spearman r = +0.257
-  observable                    gene        from         Δ_sim·sign      Δ_data  match
-  dp14/CDKN1A                   CDKN1A      supplied        +0.8108     +0.5270  OK
-  dp14/SA_beta_gal              GLB1        supplied        +1.2499     +0.0975  OK
-  dp14/FoxO3a                   BNIP3       supplied        +0.0380     +0.1703  OK
-  gz06/x                        DDB2        supplied        +0.3646     +0.2018  OK
-  gz06/y0                       MDM2        supplied        +0.2534     +0.5904  OK
-  p07/MisP                      HSPA1A      supplied        -0.1752     -0.2101  OK
+  observable                    gene          Δ_sim·sign      Δ_data  match
+  dp14/CDKN1A                   CDKN1A           +0.8108     +0.5270  OK
+  dp14/SA_beta_gal              GLB1             +1.2499     +0.0975  OK
+  dp14/FoxO3a                   BNIP3            +0.0380     +0.1703  OK
+  gz06/x                        DDB2             +0.3646     +0.2018  OK
+  gz06/y0                       MDM2             +0.2534     +0.5904  OK
+  p07/MisP                      HSPA1A           -0.1752     -0.2101  OK
 ```
 
-`observable` is the model quantity read for each gene, `Δ_sim` and `Δ_data`
-are the simulated and measured fold changes, and `match` says whether their
-signs agree. `DDIS` is the etoposide condition and `RAPA` the etoposide plus
-rapamycin condition; each is read against day 0.
+The header names the condition and the day: `DDIS` is the etoposide
+condition, `RAPA` the etoposide plus rapamycin condition, and `t7` is day 7.
+`observable` is the model quantity read for each gene. `Δ_sim` is the log2
+fold change of that quantity in the simulation, from day 0 to the day in
+the header. `Δ_data` is the measured log2 fold change of the gene's
+expression over the same interval. `match` is `OK` when the two have the
+same sign, meaning the model moves the gene in the measured direction, up
+or down.
 
 The warnings printed first come from the checks every composite runs when it
 is built. Here they report the feedback loop the three models form through
@@ -80,8 +150,13 @@ simulate demo multi-hallmark calibrate
 
 Takes about ten minutes on a laptop CPU. It repeats step 2, then fits four
 parameters by gradient descent through the ODE solve, for 150 steps, using
-the etoposide condition only. The rapamycin condition is never seen by the
-fit and is scored afterwards.
+the etoposide condition only. Three of the four are in Dalle Pezze
+(SA-β-gal decay, CDKN1A transcription, DNA repair) and one is in
+Geva-Zatorsky (Mdm2 degradation). Each starts at its published value, and
+the loss is the mean squared difference between simulated and measured
+fold change over the six genes on days 7 and 14, plus a small penalty that
+keeps each parameter near its published value. The rapamycin condition is
+never seen by the fit and is scored afterwards.
 
 The run ends with a before-and-after table for each condition and day, and
 the fitted values:
@@ -107,7 +182,10 @@ fitted parameters (init → fit):
 `model(oob)` is the composite at its published parameter values and
 `model(cal)` after the fit.
 
-### 4. What the run folder holds
+### 4. The results
+
+Each run writes its results to a folder of its own,
+`outputs/multi_hallmark_calibrate/<timestamp>/`:
 
 | File | Content |
 |---|---|

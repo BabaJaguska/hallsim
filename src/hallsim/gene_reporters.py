@@ -1279,22 +1279,24 @@ class ConcordanceResult:
             f"Spearman r = {self.spearman_r:+.3f}",
         ]
         split = self.by_provenance
-        if len(split) > 1:
+        mixed = len(split) > 1
+        if mixed:
             lines.append(
                 "  by provenance: "
                 + ", ".join(f"{k} {m}/{n}" for k, (m, n) in split.items())
             )
         lines.append(
-            f"  {'observable':<28}  {'gene':<10}  {'from':<9}  "
-            f"{'Δ_sim·sign':>12}  {'Δ_data':>10}  match"
+            f"  {'observable':<28}  {'gene':<10}  "
+            + (f"{'provenance':<10}  " if mixed else "")
+            + f"{'Δ_sim·sign':>12}  {'Δ_data':>10}  match"
         )
         for r in self.rows:
             mk = "OK" if r.sign_match else "X"
             lines.append(
                 f"  {r.reporter.path:<28}  "
                 f"{r.reporter.key:<10}  "
-                f"{r.reporter.provenance:<9}  "
-                f"{r.delta_sim:>+12.4f}  {r.delta_data:>+10.4f}  {mk}"
+                + (f"{r.reporter.provenance:<10}  " if mixed else "")
+                + f"{r.delta_sim:>+12.4f}  {r.delta_data:>+10.4f}  {mk}"
             )
         return "\n".join(lines)
 

@@ -5,7 +5,7 @@ Where to start depends on what you want to do.
 | You want to | Read |
 |---|---|
 | Install hallsim and run a first composite | The [project README](../README.md) |
-| Reproduce the demonstration in the paper | The [walkthrough](../demos/README.md#walkthrough-the-papers-demonstration) in `demos/` |
+| Reproduce the demonstration in the paper | The [walkthrough](../demos/README.md#walkthrough-multi-hallmark-demo-composite) in `demos/` |
 | Understand how processes, ports and composites fit together, and how published models are imported and composed | [architecture.md](architecture.md) |
 | Fit parameters to data and score a model against measurements | [calibration.md](calibration.md) |
 | See how fast it runs, and how the numbers were measured | [benchmarks.md](benchmarks.md) |
