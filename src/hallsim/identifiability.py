@@ -2,9 +2,11 @@
 
 Because hallsim composites are differentiable end-to-end, the local
 identifiability of a fit is one Jacobian away: the sensitivity of every
-reporter prediction to every fitted parameter. This is the autodiff-native
-analogue of the multistart-ensemble identifiability screens in frameworks
-like COPASI (and the MOTA analysis in Dalle Pezze 2014).
+reporter prediction to every fitted parameter. The matrix is the one
+sloppy-model analysis reads (Gutenkunst et al. 2007): its stiff
+eigenvectors are the parameter combinations the data determine. It is a
+local analysis at one parameter point, where an ensemble method such as the
+MOTA analysis in Dalle Pezze 2014 reads the same question off many fits.
 
 For each fitted parameter it reports one of:
 

@@ -36,15 +36,41 @@ below.
 * [ ] **Laplace / delta-method bands** — `(JᵀJ/σ̂² + Π_prior)⁻¹` off the Jacobian
   `identifiability.py` already builds, and `sqrt(diag(J Σ Jᵀ))` on any
   prediction. Closes P3.9 for the common case at the cost of one Jacobian
-  (~41 s on the multi-hallmark demo, one fit step). Also adds the same module's
-  missing prior-precision term.
+  (about 15 s on the multi-hallmark demo once compiled, 35 to 45 s on a
+  first call). Also adds the same module's missing prior-precision term.
+* [ ] **What a new measurement would constrain.** The same Jacobian taken at
+  time points or readouts that have not been measured yet gives the width
+  each parameter would have if they were, before any data exist. First
+  case: the study behind the demo dataset also holds an etoposide time
+  course at 0, 24, 48 h and 7, 10, 14 d (GSE248822, 18 arrays, no rapamycin);
+  ask what its three extra time points would do to the two coupling
+  parameters the current data leave unconstrained.
 * [ ] **Profile likelihood** (Raue 2009) — the nonlinear check on the ellipse,
   and the way to report a fit above `MAX_FIT_CONDITION_NUMBER` instead of
   refusing it. Batched over the profile grid; to check whether the
   equilibration Newton solve survives `vmap` over the parameter axis.
+  pyPESTO computes profiles from any objective that supplies its gradient,
+  so wrapping `CalibrationProblem`'s loss and gradient as one is the route
+  to try before writing a profiler.
+* [ ] **Fits from several starting points.** `Calibrator` starts from one
+  point and the Fisher report describes the neighbourhood of where it ends,
+  so neither can find a second basin. A set of fits from scattered starts
+  can: it says whether the optimum is unique and gives an ensemble to read
+  predictions from. One converged four-parameter fit of the demo takes 6 to
+  8 minutes, so 20 starts are 2 to 3 hours in sequence; the starts are
+  independent and batch-shaped. pyPESTO's multistart takes the same
+  wrapped objective.
+* [ ] **Read mechanism from the ensemble, not from one fit.** Score every
+  member of the ensemble on the held-out perturbations and report the
+  spread: where the members agree the prediction is determined by the data,
+  and where they split, the split names the measurement that would decide
+  between them. Then group the members by which reactions carry the signal
+  over time, as Ortega et al. 2024 do (iScience 27:109989), where 27,242
+  equally good fits of an apoptosis model fell into three such groups that
+  answered a knockdown differently.
 * [ ] **NUTS on a single constituent** (blackjax; DP14 against its deposited fit)
-  to measure how wrong the Laplace ellipse is on a real posterior. Not on a
-  composite — one gradient is 26 s there, so a chain is ~40 days.
+  to measure how wrong the Laplace ellipse is on a real posterior. On the
+  composite one gradient is 1.4 s, so a chain is one to three days.
 
 ### Uncertainty: options and costs
 
@@ -64,31 +90,36 @@ already computes. Two functions.
 **Laplace + delta method, first.** `Σ_θ = (JᵀJ/σ̂² + Π_prior)⁻¹` off the
 Jacobian `identifiability.py` already builds, and `sqrt(diag(J_pred Σ_θ
 J_predᵀ))` on any prediction, held-out arms included. One Jacobian at the
-MAP, about one fit step (~41 s on the multi-hallmark demo). It also ranks
+MAP (about 15 s on the multi-hallmark demo once compiled). It also ranks
 which parameter dominates a band, i.e. which measurement to make next.
 Local and Gaussian, so least reliable where the Fisher condition number is
 large; the profile is its standing check.
 
 **Profile likelihood** (Raue et al. 2009): fix θᵢ on a grid, re-optimise
-the rest, read the interval off the χ² profile. About a day sequential at 7
-params × 15 grid points, embarrassingly parallel and batch-shaped. It
+the rest, read the interval off the χ² profile. At 7 params × 15 grid
+points that is 105 refits; a fit from the published values takes 5 to 8
+minutes on the demo and a refit started from its neighbour on the grid
+should take fewer steps, which is to be measured. Embarrassingly parallel
+and batch-shaped. It
 separates structural, practical and identifiable with the nonlinear
 boundary, and it turns a fit above `MAX_FIT_CONDITION_NUMBER` from a refusal
 into "this combination is determined, and here is how far the rest can run".
 
-**NUTS.** One reverse gradient on the composite is ~26 s; at 30–100
-gradients per draw, 1000 warmup + 1000 draws is ~40 days per chain. Worth
-doing on a single constituent instead (DP14 against its deposited fitting
-data, milliseconds per gradient) to measure how far the Laplace ellipse
-departs from a real posterior; blackjax is pure JAX and the integration is
+**NUTS.** One reverse gradient of the demo's fit loss is 1.4 s; at 30–100
+gradients per draw, 1000 warmup + 1000 draws is one to three days per
+chain. Worth doing on a single constituent first (DP14 against its
+deposited fitting data, milliseconds per gradient) to measure how far the
+Laplace ellipse departs from a real posterior; blackjax is pure JAX and the integration is
 ~20 lines. A sampler also needs clamps as a bijection rather than a clip,
 and `steady_state` to report non-convergence so the density goes to `−inf`
 there.
 
-**Resampling** (multistart ensembles, an arm- or reporter-level bootstrap)
-asks how far the fit moves when the data moves; the most expensive per unit
-of insight on a composite, and the only one short of a sampler that finds a
-second basin.
+**Resampling.** A bootstrap over arms or reporters asks how far the fit
+moves when the data moves. Fits from several starting points ask a
+different question, whether the data admit more than one answer, and are
+the only method short of a sampler that finds a second basin. The ensemble
+they produce is also what an analysis of mechanism across equally good fits
+starts from.
 
 ### One calibration path for mechanism and learned components
 

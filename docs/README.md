@@ -39,6 +39,7 @@ Where to start depends on what you want to do.
 | `scripts/` | Benchmark and development scripts |
 | `docs/` | This folder |
 
-Two command-line entry points come with the package: `simulate` runs,
-screens and composes models, and `supply` searches the model and data
-repositories. Each lists its commands with `--help`.
+Three commands come with the package: `simulate` runs, screens and
+composes models, `supply` searches the model and data repositories, and
+`hallsim mcp` starts the server an AI assistant connects to. Each lists its
+commands with `--help`.
