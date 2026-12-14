@@ -12,12 +12,13 @@ to write. A perturbation is a named, differentiable severity, so
 rapamycin, caloric restriction or a gene dosage moves the right parameters
 across every model at once.
 
-![hallsim architecture](docs/assets/hallsim_architecture.png)
+![hallsim architecture](https://raw.githubusercontent.com/BabaJaguska/hallsim/master/docs/assets/hallsim_architecture.png)
 
 ## Quickstart
 
 ```bash
-make install                 # or: make install-dev
+pip install hallsim          # the latest release
+make install                 # or, from a clone of this repository
 ```
 
 ```python
@@ -69,10 +70,17 @@ print(result.get("pool/x").shape)
 three published SBML models and calibrates them against GEO data. `hallsim
 mcp` serves the search and the screen to any MCP client. `make test` runs the unit suite.
 
+The [demo guide](https://github.com/BabaJaguska/hallsim/blob/master/demos/README.md)
+walks through that example step by step and shows a session with an AI
+assistant; the [documentation](https://github.com/BabaJaguska/hallsim/blob/master/docs/README.md)
+says where to go from there.
+
 ## License
 
 MIT.
 
 ## Citation
 
+Belic M, Furman D. An AI-ready compositional framework for mechanistic aging
+research and *in silico* intervention testing. bioRxiv, 2026.
 https://doi.org/10.64898/2026.09.22.753641

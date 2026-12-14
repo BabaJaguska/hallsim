@@ -282,10 +282,10 @@ in Python, which a coding assistant can also write and run.
 
 ### Install and connect
 
-The server needs the `mcp` extra. From the repository root:
+The server needs the `mcp` extra:
 
 ```bash
-pip install -e ".[mcp]"
+pip install "hallsim[mcp]"       # or, from a clone: pip install -e ".[mcp]"
 ```
 
 **Claude Code.** Register the server once:
