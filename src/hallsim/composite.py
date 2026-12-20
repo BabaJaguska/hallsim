@@ -725,7 +725,9 @@ def _compose_events(processes: dict, topology: dict) -> tuple[dict, dict]:
     for name, proc in processes.items():
         if not getattr(proc, "_events", ()):
             continue
-        extra_procs, extra_topo = expand_events(proc, name=name)
+        extra_procs, extra_topo = expand_events(
+            proc, name=name, wiring=topology.get(name)
+        )
         for key, value in extra_procs.items():
             if key != name and key in out_procs:
                 raise ValueError(

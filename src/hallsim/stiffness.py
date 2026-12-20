@@ -322,6 +322,33 @@ def _gershgorin_abscissa(composite, rhs, y0, idxs, t0: float):
     return float(np.max(radius - diag))
 
 
+def fastest_oscillations(
+    eigenvalues: np.ndarray,
+) -> tuple[complex | None, complex | None]:
+    """``(sustained, damped)``: the highest-frequency complex eigenvalue of
+    each kind, ``None`` where the spectrum holds none.
+
+    A mode ``λ = -σ ± iω`` turns with period ``T = 2π/ω`` while its amplitude
+    falls by ``exp(-σT)`` each turn. It is *sustained* when the amplitude
+    outlasts the period, ``σT <= 1``, which includes every growing mode;
+    otherwise it is *damped*: a transient that is gone before it completes a
+    cycle, with nothing periodic left to sample.
+    """
+    eig = np.asarray(
+        [] if eigenvalues is None else eigenvalues, dtype=complex
+    ).ravel()
+    omega = np.abs(eig.imag)
+    turning = omega > 0.0
+    sustained = turning & (-eig.real * 2.0 * np.pi <= omega)
+
+    def fastest(mask):
+        return (
+            complex(eig[mask][np.argmax(omega[mask])]) if mask.any() else None
+        )
+
+    return fastest(sustained), fastest(turning & ~sustained)
+
+
 def classify_spectrum(
     name: str,
     dim: int,

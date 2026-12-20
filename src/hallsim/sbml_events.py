@@ -542,12 +542,16 @@ def translate_events(
 PARAM_PORT_PREFIX = "__par_"
 
 
-def expand_events(proc, name: str | None = None) -> tuple[dict, dict]:
+def expand_events(
+    proc, name: str | None = None, wiring: dict | None = None
+) -> tuple[dict, dict]:
     """``(processes, topology)`` composing an SBMLProcess with its events.
 
-    ``name`` is the namespace the store paths are built under; it defaults to
-    the process's own ``_name``. A Composite keys a process by whatever the
-    caller chose, which need not be that, so the caller passes its key.
+    ``name`` is the key the owner is composed under; it defaults to the
+    process's own ``_name``. ``wiring`` is the owner's topology row. An event
+    binds each quantity where that row binds the owner's port for it, so it
+    watches and sets the owner's state wherever the caller put it; a port the
+    row leaves out sits at ``<name>/<port>``, as it does for the owner.
 
     ``processes`` holds the owning process under its own name — promoted, if
     any event assigns to a parameter, via
@@ -566,6 +570,10 @@ def expand_events(proc, name: str | None = None) -> tuple[dict, dict]:
     if not events:
         return {}, {}
     owner = name or proc._name
+    row = wiring or {}
+
+    def bound(quantity: str, port: str | None = None):
+        return row.get(port or quantity, f"{owner}/{quantity}")
 
     procs: dict = {}
     topo: dict = {}
@@ -573,15 +581,21 @@ def expand_events(proc, name: str | None = None) -> tuple[dict, dict]:
     for ev in events:
         ev = write_param(ev, "time_scale", float(proc.time_scale))
         procs[ev._name] = ev
-        wiring = {s: f"{owner}/{s}" for s in ev._read_species}
-        wiring.update({t: f"{owner}/{t}" for t in ev._param_targets})
-        for tgt, _ in ev._assignments:
-            wiring[f"__set_{tgt}"] = f"{owner}/{tgt}"
-        topo[ev._name] = wiring
-        for tgt in ev._param_targets:
+        params = {
+            t: bound(t, f"{PARAM_PORT_PREFIX}{t}") for t in ev._param_targets
+        }
+        topo[ev._name] = (
+            {s: bound(s) for s in ev._read_species}
+            | params
+            | {
+                f"__set_{t}": params.get(t) or bound(t)
+                for t, _ in ev._assignments
+            }
+        )
+        for tgt, path in params.items():
             port = f"{PARAM_PORT_PREFIX}{tgt}"
             proc = proc.with_param_input(tgt, port)
-            owner_wiring[port] = f"{owner}/{tgt}"
+            owner_wiring[port] = path
 
     # The events now live as processes; the owner must not carry them into
     # a second expansion when this composite is nested in another.

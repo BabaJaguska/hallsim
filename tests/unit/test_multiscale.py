@@ -1702,9 +1702,9 @@ class DampedOscillator(Process):
         }
 
 
-def _osc_composite():
+def _osc_composite(damp=1.0):
     return Composite(
-        processes={"osc": DampedOscillator()},
+        processes={"osc": DampedOscillator(damp=damp)},
         topology={},
         validate=False,
         semantic_validation={"check_semantics": False},
@@ -1726,40 +1726,109 @@ def test_nyquist_guardrail_reduces_on_coarse_grid(caplog):
             macro_dt=0.5,
             save_dt=0.2,  # > period/2 (≈0.157) → below Nyquist; divides t_span
         )
-    assert s._warned_save_res
-    assert any("auto-reduced" in r.message for r in caplog.records)
+    (said,) = _save_grid_log(caplog, logging.WARNING)
+    assert "refined from the 6 rows asked for to 33 rows" in said
+    assert "group [osc] has a mode of period 0.3142" in said
     # grid is actually finer than requested (more than the ~5 points 0.2 gives)
     assert len(res.ts) > int(1.0 / 0.2) + 1
 
 
-def test_nyquist_guardrail_silent_on_fine_grid():
+def _save_grid_log(caplog, level):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == level and r.getMessage().startswith("save grid")
+    ]
+
+
+def test_nyquist_guardrail_silent_on_fine_grid(caplog):
     """A grid already at ~10 samples/period (save_dt < period/10) is left as-is —
     no reduction. period ≈ 0.314, so period/10 ≈ 0.0314."""
+    import logging
+
     comp = _osc_composite()
     s = Scheduler(auto_stiffness=True)
-    s.run(
-        comp,
-        t_span=(0.0, 1.0),
-        macro_dt=0.5,
-        save_dt=0.02,  # < period/10 → already fine for a raw amplitude readout
-    )
-    assert not s._warned_save_res
+    with caplog.at_level(logging.INFO, logger="hallsim.scheduler"):
+        res = s.run(
+            comp,
+            t_span=(0.0, 1.0),
+            macro_dt=0.5,
+            save_dt=0.02,  # < period/10 → fine for a raw amplitude readout
+        )
+    assert len(res.ts) == 51
+    assert not _save_grid_log(caplog, logging.WARNING)
+    (said,) = _save_grid_log(caplog, logging.INFO)
+    assert "kept at the 51 rows asked for" in said
 
 
-def test_nyquist_guardrail_opt_out():
+def test_nyquist_guardrail_opt_out(caplog):
     """antialias=False takes the requested grid verbatim (no reduction)."""
+    import logging
+
     comp = _osc_composite()
     s = Scheduler(auto_stiffness=True)
-    res = s.run(
-        comp,
-        t_span=(0.0, 1.0),
-        macro_dt=0.5,
-        save_dt=0.2,
-        antialias=False,
-    )
-    assert not s._warned_save_res
+    with caplog.at_level(logging.INFO, logger="hallsim.scheduler"):
+        res = s.run(
+            comp,
+            t_span=(0.0, 1.0),
+            macro_dt=0.5,
+            save_dt=0.2,
+            antialias=False,
+        )
+    assert not _save_grid_log(caplog, logging.INFO)
+    assert not _save_grid_log(caplog, logging.WARNING)
     # grid left as requested (~1.0/0.2 points), not refined
     assert len(res.ts) <= int(1.0 / 0.2) + 2
+
+
+def test_a_mode_gone_within_its_period_leaves_the_grid_alone(caplog):
+    """Eigenvalues -10 ± 20i: the amplitude falls by e^-3.14 each period, so
+    there is no cycle to sample and the grid stays as asked, with the reason
+    logged."""
+    import logging
+
+    s = Scheduler(auto_stiffness=True)
+    with caplog.at_level(logging.INFO, logger="hallsim.scheduler"):
+        res = s.run(
+            _osc_composite(damp=10.0),
+            t_span=(0.0, 1.0),
+            macro_dt=0.5,
+            save_dt=0.2,
+        )
+    assert len(res.ts) == 6
+    (said,) = _save_grid_log(caplog, logging.WARNING)
+    assert "kept at the 6 rows asked for" in said
+    assert "factor 0.0432" in said
+
+
+def test_the_refinement_stops_at_the_value_budget(caplog):
+    """Ten samples per period would take 33 rows of 2 values; a 40-value
+    budget saves 20 rows and says the oscillation is under-sampled."""
+    import logging
+
+    s = Scheduler(auto_stiffness=True)
+    s._ANTIALIAS_MAX_VALUES = 40
+    with caplog.at_level(logging.INFO, logger="hallsim.scheduler"):
+        res = s.run(
+            _osc_composite(),
+            t_span=(0.0, 1.0),
+            macro_dt=0.5,
+            save_dt=0.2,
+        )
+    assert len(res.ts) == 20
+    (said,) = _save_grid_log(caplog, logging.WARNING)
+    assert "to 20 rows" in said and "would take 33 rows" in said
+
+
+def test_a_defaulted_grid_names_itself(caplog):
+    """With no ``save_dt`` the Scheduler picks the density, and says so."""
+    import logging
+
+    s = Scheduler(auto_stiffness=True)
+    with caplog.at_level(logging.INFO, logger="hallsim.scheduler"):
+        s.run(_osc_composite(damp=10.0), t_span=(0.0, 1.0), macro_dt=0.5)
+    (said,) = _save_grid_log(caplog, logging.WARNING)
+    assert "kept at the default 201 rows" in said
 
 
 def test_save_grid_never_overshoots_t1():

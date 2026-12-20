@@ -71,6 +71,7 @@ from hallsim.stiffness import (
     StiffnessInconclusive,
     StiffnessNotConcrete,
     analyze_groups,
+    fastest_oscillations,
 )
 
 # Float epsilon for floating-point time comparisons in the macro-step loop
@@ -128,7 +129,7 @@ def _bounded_put(memory: dict, key, value) -> None:
 
 
 #: Per-group spectra for the Nyquist guard, by the same signature.
-_OMEGA_MEMORY: dict = {}
+_OSCILLATION_MEMORY: dict = {}
 
 #: Compiled solve cores by scheduler configuration and structural signature,
 #: shared by every Scheduler instance in the process. A calibration builds a
@@ -1058,7 +1059,8 @@ class Scheduler:
         self._checkpoint_counts: dict[Any, dict[str, int]] = {}
         # Compiled continuous cores by structure. Not an optimization: an
         # unjitted run re-traces its scan of N diffeqsolve bodies every call.
-        self._warned_save_res = False
+        # Save-grid decisions already logged, so each is said once.
+        self._save_grid_said: set[str] = set()
         # Adjoint method used by every diffeqsolve in this run.
         # Default (None) → diffrax picks RecursiveCheckpointAdjoint, which
         # is memory-cheap but step-expensive. For calibration through
@@ -1130,7 +1132,11 @@ class Scheduler:
         antialias:
             Nyquist guardrail: refine the save grid finer (never coarser) if
             ``save_dt`` would undersample the fastest oscillation and alias a
-            raw readout. ``False`` takes the grid verbatim.
+            raw readout. An oscillation is a complex mode of the start-state
+            Jacobian whose amplitude outlasts its own period; the refinement
+            stops at ``_ANTIALIAS_MAX_VALUES`` saved values, and every
+            decision is logged with the mode behind it. ``False`` takes the
+            grid verbatim.
         seed, key:
             Randomness for stochastic reaction processes: ``key`` is a
             ``jax.random`` key, and ``seed`` builds one when ``key`` is
@@ -1495,10 +1501,13 @@ class Scheduler:
         )
         save_dt = (
             self._resolve_save_dt(
-                self._group_omegas(
+                self._group_oscillations(
                     composite, groups, integrators, state, t0, macro_dt
                 ),
                 requested_save_dt,
+                span=t1 - t0,
+                width=math.prod(state.shape),
+                defaulted=save_dt is None,
             )
             if antialias
             else requested_save_dt
@@ -3284,6 +3293,9 @@ class Scheduler:
     # Default output density when the caller passes no ``save_dt`` — points
     # across the span, before the antialias refinement.
     _DEFAULT_SAVE_SAMPLES = 201
+    #: Saved values (rows × states × members) the antialias refinement may
+    #: reach on its own: 128 MiB of float64 per copy of the trajectory.
+    _ANTIALIAS_MAX_VALUES = 2**24
 
     def _collect_jump_ts(self, composite, t0, t1):
         """Sorted interior discontinuity times from ``Process.discontinuity_times``
@@ -3333,79 +3345,159 @@ class Scheduler:
             return dfx.ForwardMode()
         return self.adjoint
 
-    def _group_omegas(
+    def _group_oscillations(
         self, composite, groups, integrators, state, t0, macro_dt
     ):
-        """Per-group ``max|Im λ|`` for the Nyquist guard. Reuses the stiffness
-        verdict's spectrum when routing computed one, else measures it eagerly
-        (cached). Empty under tracing with no concrete Jacobian — call
-        ``warm_up`` first."""
-        omegas = [
-            gi.info.max_abs_im
-            for gi in integrators.values()
+        """``[(group, sustained, damped)]`` for the Nyquist guard: each
+        group's fastest complex eigenvalue of either kind at the start state
+        (:func:`~hallsim.stiffness.fastest_oscillations`). Reuses the
+        stiffness verdict's spectrum when routing computed one, else measures
+        it eagerly (cached). Empty under tracing with no concrete Jacobian —
+        call ``warm_up`` first."""
+        spectra = {
+            name: gi.info.eigenvalues
+            for name, gi in integrators.items()
             if gi.info is not None
-        ]
-        if omegas:
-            return omegas
+        }
+
+        def members(name):
+            procs = list(groups.get(name, ()))
+            more = f" and {len(procs) - 3} more" if len(procs) > 3 else ""
+            return ", ".join(procs[:3]) + more or name
+
+        def modes(spectra):
+            return [
+                (members(name), *fastest_oscillations(eig))
+                for name, eig in spectra.items()
+            ]
+
+        if spectra:
+            return modes(spectra)
         if isinstance(state, jax.core.Tracer):
             return []
         sig = (
             self._integrator_signature(composite, groups, state, macro_dt),
             _param_digest(composite),
         )
-        if sig in _OMEGA_MEMORY:
-            return _OMEGA_MEMORY[sig]
-        from hallsim.stiffness import analyze_groups
+        if sig not in _OSCILLATION_MEMORY:
+            try:
+                report = analyze_groups(
+                    composite.member(0).with_initial(state),
+                    groups=groups,
+                    t0=t0,
+                    dt=macro_dt,
+                    max_explicit_substeps=self.max_explicit_substeps,
+                )
+                spectra = {n: v.eigenvalues for n, v in report.items()}
+            except (RuntimeError, np.linalg.LinAlgError):
+                spectra = {}
+            _OSCILLATION_MEMORY[sig] = modes(spectra)
+        return _OSCILLATION_MEMORY[sig]
 
-        try:
-            report = analyze_groups(
-                composite.member(0).with_initial(state),
-                groups=groups,
-                t0=t0,
-                dt=macro_dt,
-                max_explicit_substeps=self.max_explicit_substeps,
-            )
-            omegas = [v.max_abs_im for v in report.values()]
-        except (RuntimeError, np.linalg.LinAlgError):
-            omegas = []
-        _OMEGA_MEMORY[sig] = omegas
-        return omegas
+    def _resolve_save_dt(
+        self,
+        modes,
+        save_dt: float,
+        *,
+        span: float,
+        width: int = 1,
+        defaulted: bool = False,
+    ) -> float:
+        """Return a Nyquist-safe ``save_dt`` for raw-state readouts, and say
+        which grid was chosen and why.
 
-    def _resolve_save_dt(self, omegas, save_dt: float) -> float:
-        """Return a Nyquist-safe ``save_dt`` for raw-state readouts.
-
-        A group with ``max|Im λ| = ω`` oscillates with period ``T = 2π/ω``;
-        sampling it at ``save_dt > T/2`` aliases, corrupting any readout of it.
-        Undersampling is reduced to ``T / _SAVE_SAMPLES_PER_PERIOD`` — dense
-        output decouples the grid from ``macro_dt``, so this costs memory, not
-        ODE steps. Unchanged when already fine or no spectrum is available.
+        ``modes`` is :meth:`_group_oscillations`' reading. A sustained mode
+        of period ``T`` sampled at ``save_dt > T/2`` aliases, corrupting any
+        readout of it, so an interval coarser than
+        ``T / _SAVE_SAMPLES_PER_PERIOD`` is reduced to that — dense output
+        decouples the grid from ``macro_dt``, so this costs memory, not ODE
+        steps. A damped mode leaves the grid alone. The refinement stops at
+        ``_ANTIALIAS_MAX_VALUES`` saved values, counting ``width`` per row,
+        and never below the rows asked for. Unchanged when already fine or
+        no spectrum is available.
         """
         if not save_dt:
             return save_dt
-        import math
 
-        worst = None
-        for omega in omegas:
-            if omega > 0.0:
-                period = 2.0 * math.pi / omega
-                worst = period if worst is None else min(worst, period)
-        if worst is None:
-            return save_dt
-        safe = worst / self._SAVE_SAMPLES_PER_PERIOD
-        if save_dt > safe:
-            if not self._warned_save_res:
-                self._warned_save_res = True
-                log.info(
-                    "auto-reduced save_dt %.4g -> %.4g (fastest oscillation "
-                    "period %.4g; ~%d samples/period so raw-state readouts "
-                    "don't alias)",
-                    save_dt,
-                    safe,
-                    worst,
-                    int(self._SAVE_SAMPLES_PER_PERIOD),
+        def rows(dt):
+            return int(round(span / dt)) + 1
+
+        asked = (
+            f"the default {rows(save_dt)} rows"
+            if defaulted
+            else f"the {rows(save_dt)} rows asked for"
+        )
+
+        def described(group, lam):
+            period = 2.0 * math.pi / abs(lam.imag)
+            return period, (
+                f"group [{group}] has a mode of period {period:.4g} whose "
+                f"amplitude changes by a factor {math.exp(lam.real * period):.3g} "
+                f"each period (eigenvalue {lam.real:.4g} ± "
+                f"{abs(lam.imag):.4g}i at the start state)"
+            )
+
+        sustained = [(g, s) for g, s, _ in modes if s is not None]
+        damped = [(g, d) for g, _, d in modes if d is not None]
+        if not sustained:
+            if damped:
+                _, mode = described(*max(damped, key=lambda m: abs(m[1].imag)))
+                self._say_save_grid(
+                    logging.WARNING,
+                    f"save grid kept at {asked} (save_dt {save_dt:.4g}): "
+                    f"{mode}, a transient gone before it completes a cycle, "
+                    f"so nothing periodic needs sampling.",
                 )
+            elif defaulted and modes:
+                self._say_save_grid(
+                    logging.INFO,
+                    f"save grid is {asked} (save_dt {save_dt:.4g}): no "
+                    f"group has an oscillating mode at the start state.",
+                )
+            return save_dt
+
+        period, mode = described(*max(sustained, key=lambda m: abs(m[1].imag)))
+        per_period = int(self._SAVE_SAMPLES_PER_PERIOD)
+        safe = period / self._SAVE_SAMPLES_PER_PERIOD
+        if save_dt <= safe:
+            self._say_save_grid(
+                logging.INFO,
+                f"save grid kept at {asked} (save_dt {save_dt:.4g}): {mode}, "
+                f"and the grid already gives it {period / save_dt:.3g} "
+                f"samples per period.",
+            )
+            return save_dt
+        budget = max(
+            rows(save_dt), self._ANTIALIAS_MAX_VALUES // max(width, 1)
+        )
+        if rows(safe) <= budget:
+            self._say_save_grid(
+                logging.WARNING,
+                f"save grid refined from {asked} to {rows(safe)} rows "
+                f"(save_dt {save_dt:.4g} -> {safe:.4g}): {mode}, and "
+                f"{per_period} samples per period keep a raw readout of it "
+                f"from aliasing. antialias=False takes the grid as asked.",
+            )
             return safe
-        return save_dt
+        capped = span / (budget - 1)
+        self._say_save_grid(
+            logging.WARNING,
+            f"save grid refined from {asked} to {budget} rows (save_dt "
+            f"{save_dt:.4g} -> {capped:.4g}) and stopped there: {mode}, and "
+            f"{per_period} samples per period would take {rows(safe)} rows of "
+            f"{width} values, over the {self._ANTIALIAS_MAX_VALUES}-value "
+            f"budget. The grid gives that mode {period / capped:.3g} samples "
+            f"per period, so a raw readout of it off this grid aliases below "
+            f"2. Shorten the span, or pass save_dt with antialias=False.",
+        )
+        return capped
+
+    def _say_save_grid(self, level: int, message: str) -> None:
+        """Log one automatic save-grid decision, once per distinct decision
+        on this Scheduler so a sweep that keeps making it stays readable."""
+        if message not in self._save_grid_said:
+            self._save_grid_said.add(message)
+            log.log(level, message)
 
     def _resolve_integrators(
         self,

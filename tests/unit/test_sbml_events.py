@@ -177,6 +177,36 @@ def test_a_nested_composite_expands_each_event_once(tmp_path):
     assert events == ["o.m__pulse"], events
 
 
+def test_an_event_follows_its_owner_to_the_wired_path(tmp_path):
+    """Keyed ``a`` with its species wired under ``cell/``, the model's event
+    sets the species where the model integrates it, and the trajectory is the
+    one the model gives composed under its own name."""
+    import numpy as np
+
+    from hallsim.composite import Composite, single_process_composite
+    from hallsim.sbml_import import process_from_sbml
+    from hallsim.scheduler import Scheduler
+
+    path = tmp_path / "ev.xml"
+    path.write_text(EVENT_MODEL)
+    proc = process_from_sbml(str(path), name="m")
+    wired = Composite(
+        {"a": proc}, {"a": {"X": "cell/X"}}, semantic_validation=False
+    )
+    assert wired.topology["m__pulse"]["__set_X"] == ("cell/X",)
+    assert "a/X" not in wired.store_keys()
+
+    def x(comp, at):
+        res = Scheduler().run(
+            comp, t_span=(0.0, 3.0), macro_dt=0.25, save_dt=0.25
+        )
+        return np.asarray(res.get(at))
+
+    alone = x(single_process_composite(proc), "m/X")
+    assert alone[8] > alone[7], "the event raises X at t = 2"
+    np.testing.assert_allclose(x(wired, "cell/X"), alone, rtol=1e-9)
+
+
 def test_an_import_with_events_is_one_structure(tmp_path):
     """No static field on an imported process or its events may hold a JAX
     array: the array would hash by identity, so two imports of one file
