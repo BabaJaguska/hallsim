@@ -7,6 +7,7 @@ it. These tests are cheap: they check the wiring, not the science.
 
 from __future__ import annotations
 
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -244,6 +245,73 @@ def test_a_malformed_seed_is_a_usage_error(seed):
     result = CliRunner().invoke(supply, ["find-papers", "--seed", seed])
     assert result.exit_code == 2
     assert "not a PMID" in result.output
+
+
+def _expansion_of_two(monkeypatch):
+    """One seed whose expansion reaches two papers, and a screen that
+    finds a repository in the first; returns the screen's call count."""
+    from hallsim.search import citations
+    from hallsim.search.literature import Paper
+    from hallsim.search.models import ModelCandidate
+
+    def paper(pmid, title, cited_by):
+        return Paper(pmid, None, 2020, "J", title, "A", cited_by, None, False)
+
+    reached = tuple(
+        citations.Neighbour(
+            paper(pmid, title, cited),
+            (("PMID:1", "cited-by"),),
+            ("europepmc",),
+        )
+        for pmid, title, cited in (("2", "with code", 3), ("3", "claim", 90))
+    )
+    repo = ModelCandidate(
+        source="github",
+        id="a/b",
+        name="a/b",
+        format="unknown",
+        url="https://github.com/a/b",
+        curated=False,
+        kind="source:matlab",
+    )
+    screens = []
+
+    def screen(neighbours, **kwargs):
+        screens.append(len(list(neighbours)))
+        return [dataclasses.replace(reached[0], repositories=(repo,))]
+
+    monkeypatch.setattr(
+        citations,
+        "expand",
+        lambda seeds, **kw: citations.Expansion(
+            (paper("1", "seed", 0),),
+            {("PMID:1", "cited-by", "europepmc"): 2},
+            reached,
+        ),
+    )
+    monkeypatch.setattr(citations, "inspect_neighbours", screen)
+    return screens
+
+
+def test_a_seed_lists_every_paper_reached_without_reading_any(monkeypatch):
+    screens = _expansion_of_two(monkeypatch)
+    result = CliRunner().invoke(supply, ["find-papers", "--seed", "1"])
+    assert result.exit_code == 0, result.output
+    assert not screens
+    rows = [r for r in result.output.splitlines() if " cites " in r]
+    assert ["claim" in r for r in rows] == [True, False]
+    assert "with code" in rows[1]
+
+
+def test_a_seed_keeps_only_reusable_artefacts_when_asked(monkeypatch):
+    screens = _expansion_of_two(monkeypatch)
+    result = CliRunner().invoke(
+        supply, ["find-papers", "--seed", "1", "--neighbours", "artefacts"]
+    )
+    assert result.exit_code == 0, result.output
+    assert screens == [2]
+    assert "with code" in result.output and "claim" not in result.output
+    assert "https://github.com/a/b" in result.output
 
 
 def test_composability_reports_on_two_local_models(tmp_path):

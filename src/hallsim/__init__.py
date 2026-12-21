@@ -45,6 +45,7 @@ from hallsim.composite import Composite
 from hallsim.handles import Handle, ParameterMapping, apply_handles
 from hallsim.process import Port, PortRole, Process, ProcessKind
 from hallsim.scheduler import EventRecord, Scheduler, SchedulerResult
+from hallsim.sweep import SweepResult, grid, points_from_variants
 from hallsim.validation import (
     ComposabilityReport,
     CompositeValidator,
@@ -70,6 +71,9 @@ __all__ = [
     "ProcessKind",
     "Scheduler",
     "SchedulerResult",
+    "SweepResult",
     "analyze_composability",
     "apply_handles",
+    "grid",
+    "points_from_variants",
 ]

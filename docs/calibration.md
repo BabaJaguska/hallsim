@@ -244,6 +244,19 @@ hist = k1_problem.fit(steps=60, mode="reverse", learning_rate=0.05)
 hist.best_params["k1"]
 ```
 
+That gate is `hallsim.identifiability`, a Fisher-information screen over the
+problem: `identifiability_report` classifies each fitted parameter structural
+/ practical / identifiable and names the set to freeze,
+`structural_redundancy` finds collinear parameters from the composite alone,
+and `choose_fittable` picks the set the data can carry. `Calibrator` runs
+them; call them directly for a bare problem. They answer which parameters a
+dataset constrains within one composite — telling two candidate composites
+apart from the same data is a different question, and the framework has no
+surface for it yet. An observable the fit needs that is not a single store
+path — a total, a ratio, a share — is a process rather than arithmetic
+outside the loss: wire `models.SumObserver` or `models.ShareObserver` as an
+ASSIGNED path and read that path.
+
 A condition may also carry its own `start` state, `{path: value}` over the
 shared start, and `window`, its own `(t_start, t_end)`, for an observation
 that begins from a measured state partway through. A `start` value with a

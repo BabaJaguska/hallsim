@@ -45,6 +45,7 @@ from hallsim.models.clamp_edge import (
 )
 from hallsim.process import Port, PortRole, Process
 from hallsim.scheduler import Scheduler
+from hallsim.sweep import points_from_variants
 import equinox as eqx
 
 log = logging.getLogger("clamp_setpoint")
@@ -175,10 +176,13 @@ def run(cfg):
         max(placed.k_clamp, *cfg["k_clamps"]) * 2,
         12,
     )
-    residuals = [
-        level - float(sched.run(_build(level, float(k)), **kw).get(LIGAND)[-1])
-        for k in sweep_k
-    ]
+    base = _build(level, float(sweep_k[0]))
+    swept = sched.sweep(
+        base,
+        points_from_variants(base, [_build(level, float(k)) for k in sweep_k]),
+        **kw,
+    )
+    residuals = level - swept.path(LIGAND)[:, -1]
     return runs, sweep_k, np.asarray(residuals), flux, placed
 
 

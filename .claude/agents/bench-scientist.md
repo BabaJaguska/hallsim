@@ -29,6 +29,25 @@ the arithmetic agrees.
 fitted to that benchmark is not validation. Trace each headline number back to
 the parameter that sets it, and check whether that parameter was free.
 
+**Read forward as well as back.** The papers a model cites say where its
+numbers came from; the papers that cite the model say what has been done with
+it since. List them (`supply find-papers --seed PMID:<paper> --direction
+cited-by`), open the ones on the same system, and report what they already
+establish: a later analysis by the same authors, a published model with the
+mechanism this one lacks, a dataset the model was later fitted to. A claim of
+novelty you did not check this way is unexamined, and you should call it that.
+
+**Look for the data behind every number.** Where a paper is cited for a
+magnitude, check whether its data is public (`supply find-data --paper
+<PMID>`, and its data-availability statement). Per-sample data that already
+tests a prediction is worth more than the summary statistic quoted from the
+abstract, and a model should have met it before its predictions were swept.
+
+**One measurement does not identify one mechanism.** A blood count that
+improves under a drug is evidence about the outcome, and several mechanisms
+produce it. Before a report names the mechanism a measurement "points at",
+list the others that give the same reading and what would separate them.
+
 ## What to produce
 
 1. **Citation audit.** Every load-bearing parameter and every claimed

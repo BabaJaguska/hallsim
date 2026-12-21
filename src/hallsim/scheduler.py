@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from collections import OrderedDict
 from functools import cached_property
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +73,9 @@ from hallsim.stiffness import (
     analyze_groups,
     fastest_oscillations,
 )
+
+if TYPE_CHECKING:  # the sweep result imports nothing from here
+    from hallsim.sweep import SweepResult
 
 # Float epsilon for floating-point time comparisons in the macro-step loop
 # (start/end of run, save_dt alignment, dt_step alignment for discrete
@@ -1317,6 +1320,86 @@ class Scheduler:
                 type(integ[g].solver).__name__,
             )
         return True
+
+    def sweep(
+        self,
+        composite: Composite,
+        points: dict[str, Any],
+        start: dict[str, Any] | None = None,
+        **run_kwargs: Any,
+    ) -> "SweepResult":
+        """Run every point of a parameter sweep as one batched call.
+
+        A sweep over parameters *is* the batch lane: each point becomes a
+        member, so the whole grid costs one trace and one solve instead of
+        one per point. Never loop :meth:`run` over parameter values.
+
+        Parameters
+        ----------
+        points:
+            ``{parameter_key: values}``, keyed as
+            :meth:`Composite.with_params` keys it, every value an array of
+            one entry per point. :func:`hallsim.sweep.grid` builds these
+            from axes; :func:`hallsim.sweep.points_from_variants` reads
+            them off composite variants when a point is a setting rather
+            than a value.
+        start:
+            The state to start every point from, ``{path: value}`` over the
+            composite's own initial state. A scalar is used for every point;
+            an array of one entry per point gives each point its own, which
+            is how a second stretch continues from a first one's
+            :attr:`~hallsim.sweep.SweepResult.final`.
+        run_kwargs:
+            Passed to :meth:`run` — ``t_span``, ``macro_dt``, ``save_dt``
+            and the rest.
+
+        Returns
+        -------
+        :class:`hallsim.sweep.SweepResult`, whose trajectories are indexed
+        point-first.
+
+        Notes
+        -----
+        Members share one adaptive step controller, so a grid whose points
+        differ widely in stiffness steps at its stiffest point's size
+        throughout. On such a composite the batch saves little; it is still
+        the correct way to express the sweep.
+        """
+        from hallsim.sweep import SweepResult
+
+        if not points:
+            raise ValueError(
+                "a sweep needs at least one swept parameter; for a single "
+                "run use run()."
+            )
+        rows = {k: np.atleast_1d(np.asarray(v)) for k, v in points.items()}
+        sizes = {k: v.shape[0] for k, v in rows.items()}
+        if len(set(sizes.values())) != 1:
+            raise ValueError(
+                f"every swept parameter needs one value per point, got "
+                f"{sizes}. hallsim.sweep.grid() lays out a product."
+            )
+        n = next(iter(sizes.values()))
+
+        y0 = dict(composite.initial_state())
+        y0.update(start or {})
+        batched_start = {}
+        for path, value in y0.items():
+            arr = np.atleast_1d(np.asarray(value, dtype=float))
+            if arr.shape == (1,):
+                arr = np.full(n, float(arr[0]))
+            elif arr.shape != (n,):
+                raise ValueError(
+                    f"start path {path!r} has shape {arr.shape}: a start is "
+                    f"one value for every point, or one for all {n}."
+                )
+            batched_start[path] = arr
+
+        result = self.run(
+            composite.with_member_params(rows).with_initial(batched_start),
+            **run_kwargs,
+        )
+        return SweepResult(result=result, points=rows)
 
     def plan(
         self,

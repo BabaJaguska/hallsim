@@ -58,6 +58,7 @@ from dataclasses import replace as dc_replace  # noqa: E402
 from hallsim.handles import with_handles  # noqa: E402
 from demos.models.hallmarks import HALLMARK_REGISTRY  # noqa: E402
 from hallsim.scheduler import Scheduler  # noqa: E402
+from hallsim.sweep import points_from_variants  # noqa: E402
 from hallsim.gene_reporters import (  # noqa: E402
     GeneExpressionDataset,
     fetch_geo_series,
@@ -1111,17 +1112,12 @@ def cmd_run(args) -> None:
 _ARMS_3 = [(0.0, 0.0, "ctrl"), (1.0, 0.0, "DDIS"), (1.0, -1.0, "DDIS+rapa")]
 
 
-def _run_arms(base, gi, dns, t_end=50.0, macro_dt=5.0):
+def _arm_variant(base, gi, dns):
+    """The composite at one arm's hallmark severities."""
     hallmarks = {"Genomic Instability": gi}
     if dns != 0.0:
         hallmarks["Deregulated Nutrient Sensing"] = dns
-    comp = with_handles(base, hallmarks, registry=HALLMARK_REGISTRY)
-    return Scheduler().run(
-        comp,
-        t_span=(0.0, t_end),
-        macro_dt=macro_dt,
-        save_dt=macro_dt,
-    )
+    return with_handles(base, hallmarks, registry=HALLMARK_REGISTRY)
 
 
 def cmd_score(args) -> None:
@@ -1204,7 +1200,13 @@ def cmd_score(args) -> None:
 
 
 def cmd_sweep(args) -> None:
-    """Two-hallmark severity sweep — readouts gene-reporter validation uses."""
+    """Two-hallmark severity sweep — readouts gene-reporter validation uses.
+
+    Every arm is one point of a single batched run: the severities become
+    per-member parameter rows through ``points_from_variants``, so the whole
+    sweep is one trace and one solve. Looping ``Scheduler.run`` over the arms
+    gives the same numbers and pays for each separately.
+    """
     base = build_multi_hallmark_composite()
     keys = [
         "dp14/DNA_damage",
@@ -1214,20 +1216,25 @@ def cmd_sweep(args) -> None:
         "dp14/Mitophagy",
         "gz06/x",
     ]
+    points = points_from_variants(
+        base, [_arm_variant(base, gi, dns) for gi, dns, _ in _ARMS_3]
+    )
+    swept = Scheduler().sweep(
+        base, points, t_span=(0.0, 50.0), macro_dt=5.0, save_dt=5.0
+    )
     hdr = f"{'GI':>5} {'DNS':>5} | " + " ".join(
         f"{k.split('/')[-1]:>14}" for k in keys
     )
-    print(f"Severity sweep — multi_hallmark composite\n{hdr}")
+    print(
+        f"Severity sweep — multi_hallmark composite, "
+        f"{swept.n_points} arms in one batched run\n{hdr}"
+    )
     print("-" * len(hdr))
-    for gi, dns, label in _ARMS_3:
-        res = _run_arms(base, gi, dns)
-        vals = [
-            float(res.get(k)[-1]) if res.get(k) is not None else float("nan")
-            for k in keys
-        ]
+    ends = {k: swept.path(k)[:, -1] for k in keys}
+    for n, (gi, dns, label) in enumerate(_ARMS_3):
         print(
             f"{gi:>5.2f} {dns:>5.2f} | "
-            + " ".join(f"{v:>14.4g}" for v in vals)
+            + " ".join(f"{float(ends[k][n]):>14.4g}" for k in keys)
             + f"  # {label}"
         )
 

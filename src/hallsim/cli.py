@@ -598,58 +598,84 @@ def _parse_seeds(ctx, param, values):
         raise click.BadParameter(str(exc)) from exc
 
 
-def _citation_options(f):
-    for opt in reversed(
-        [
-            click.option(
-                "--expand",
-                "expand_top",
-                type=click.IntRange(0),
-                default=0,
-                show_default=True,
-                help="Expand the top N papers of this search through the "
-                "citation graph, one hop.",
-            ),
-            click.option(
-                "--seed",
-                "seeds",
-                multiple=True,
-                callback=_parse_seeds,
-                help="A paper to expand by hand: PMID, PMC id or DOI. "
-                "Repeat for several.",
-            ),
-            click.option(
-                "--direction",
-                type=click.Choice(["both", "cited-by", "cites"]),
-                default="both",
-                show_default=True,
-                help="cited-by reaches extensions, code releases and data "
-                "reuse; cites reaches what a model was fitted to.",
-            ),
-            click.option(
-                "--per-seed",
-                type=click.IntRange(1),
-                default=100,
-                show_default=True,
-                help="Neighbours kept per seed and direction, most-cited "
-                "first.",
-            ),
-            click.option(
-                "--graph",
-                type=click.Choice(["both", "europepmc", "openalex"]),
-                default="both",
-                show_default=True,
-                help="Citation graph to walk. Neither holds every edge.",
-            ),
-        ]
-    ):
-        f = opt(f)
-    return f
+#: What an expansion lists: every paper reached, or only those the screen
+#: finds a code repository, model file or deposit in.
+_NEIGHBOURS = ("all", "artefacts")
 
 
-def _expand_citations(seeds, direction, per_seed, graph, repo_limit):
-    """Expand ``seeds`` one hop, screen what is reached, print the counts,
-    and return the neighbours the screen found something in."""
+def _citation_options(neighbours):
+    """The citation-expansion options, listing ``neighbours`` by default."""
+
+    def decorate(f):
+        for opt in reversed(_citation_option_list(neighbours)):
+            f = opt(f)
+        return f
+
+    return decorate
+
+
+def _citation_option_list(neighbours):
+    return [
+        click.option(
+            "--expand",
+            "expand_top",
+            type=click.IntRange(0),
+            default=0,
+            show_default=True,
+            help="Expand the top N papers of this search through the "
+            "citation graph, one hop.",
+        ),
+        click.option(
+            "--seed",
+            "seeds",
+            multiple=True,
+            callback=_parse_seeds,
+            help="A paper to expand by hand: PMID, PMC id or DOI. "
+            "Repeat for several.",
+        ),
+        click.option(
+            "--direction",
+            type=click.Choice(["both", "cited-by", "cites"]),
+            default="both",
+            show_default=True,
+            help="cited-by reaches extensions, code releases and data "
+            "reuse; cites reaches what a model was fitted to.",
+        ),
+        click.option(
+            "--neighbours",
+            type=click.Choice(_NEIGHBOURS),
+            default=neighbours,
+            show_default=True,
+            help="Which of the papers reached to list. all: every one, "
+            "most-cited first, without reading any of them, which is the "
+            "literature around a paper. artefacts: only those the screen "
+            "finds a code repository, model file or deposit in, which "
+            "reads every reached paper's full text and supplement.",
+        ),
+        click.option(
+            "--per-seed",
+            type=click.IntRange(1),
+            default=100,
+            show_default=True,
+            help="Neighbours kept per seed and direction, most-cited "
+            "first.",
+        ),
+        click.option(
+            "--graph",
+            type=click.Choice(["both", "europepmc", "openalex"]),
+            default="both",
+            show_default=True,
+            help="Citation graph to walk. Neither holds every edge.",
+        ),
+    ]
+
+
+def _expand_citations(
+    seeds, direction, per_seed, graph, repo_limit, neighbours
+):
+    """Expand ``seeds`` one hop, print the counts, and return the papers
+    to list: every one reached, most-cited first and unscreened, or the
+    ones the screen found something in."""
     from hallsim.search.citations import (
         DIRECTIONS,
         GRAPHS,
@@ -666,10 +692,21 @@ def _expand_citations(seeds, direction, per_seed, graph, repo_limit):
     click.echo(f"\n=== CITATION EXPANSION of {len(found.seeds)} seed(s) ===")
     for (seed, way, source), n in found.reached.items():
         click.echo(f"  {seed:22s} {way:9s} {source:10s} {n:5d} papers")
+    if neighbours == "all":
+        click.echo(
+            f"  {len(found.neighbours)} distinct after dedup and cap, "
+            "listed most-cited first; none read for code or deposits "
+            "(--neighbours artefacts)"
+        )
+        return sorted(
+            found.neighbours,
+            key=lambda n: (-n.paper.cited_by, -(n.paper.year or 0)),
+        )
     hits = inspect_neighbours(found.neighbours, repo_limit=repo_limit)
     click.echo(
         f"  {len(found.neighbours)} distinct after dedup and cap; "
-        f"{len(hits)} with a code repository, model file or deposit"
+        f"{len(hits)} with a code repository, model file or deposit "
+        "(--neighbours all lists every paper)"
     )
     return hits
 
@@ -678,7 +715,8 @@ def _echo_neighbour(hit, roles=None):
     paper = hit.paper
     via = ", ".join(f"{way} {seed}" for seed, way in hit.via)
     click.echo(
-        f"  {paper.year or '????'} {paper.label:22s} {paper.title[:80]}"
+        f"  {paper.year or '????'}  {paper.cited_by:>6} cites  "
+        f"{paper.label:22s} {paper.title[:80]}"
     )
     click.echo(f"      via {via} [{', '.join(hit.graphs)}]")
     for repo in hit.repositories:
@@ -741,7 +779,7 @@ def _echo_neighbour(hit, roles=None):
     help="repositories to classify per run (the forges rate-limit keyless "
     "calls)",
 )
-@_citation_options
+@_citation_options("artefacts")
 def find_models(
     query,
     pattern,
@@ -754,6 +792,7 @@ def find_models(
     expand_top,
     seeds,
     direction,
+    neighbours,
     per_seed,
     graph,
 ):
@@ -773,7 +812,8 @@ def find_models(
     `--expand N` takes the first N papers found, and `--seed` any paper by
     hand, one hop through the citation graph; what that reaches is
     read the same way and listed with the seed and direction that
-    reached it.
+    reached it. `--neighbours all` lists every paper reached instead,
+    unread.
 
         supply find-models exercise glucose --species '\bglucose\b' --expand 3
 
@@ -877,6 +917,7 @@ def find_models(
             per_seed,
             graph,
             repo_limit,
+            neighbours,
         )
         carrying = [paper_candidate(h.paper) for h in hits if h.model_files]
         screened = {
@@ -1339,7 +1380,7 @@ def reactions(model, species, notes):
     help="Repositories to classify when expanding (the forges rate-limit "
     "keyless calls).",
 )
-@_citation_options
+@_citation_options("all")
 def find_papers(
     terms,
     limit,
@@ -1349,6 +1390,7 @@ def find_papers(
     expand_top,
     seeds,
     direction,
+    neighbours,
     per_seed,
     graph,
 ):
@@ -1370,10 +1412,13 @@ def find_papers(
         supply find-papers EZH2 "MHC class I"    # a phrase, on purpose
 
     `--expand N` follows the first N papers listed one hop through the
-    citation graph, and `--seed` any paper by hand; only what the screen
-    finds a code repository, model file or deposit in is listed.
+    citation graph, and `--seed` any paper by hand. Every paper reached is
+    listed, which is what has been built on a paper and what it rests on;
+    `--neighbours artefacts` keeps only those the screen finds a code
+    repository, model file or deposit in.
 
         supply find-papers --seed PMID:17111212 --direction cited-by
+        supply find-papers --seed PMID:17111212 --neighbours artefacts
     """
     from hallsim.search.literature import search_papers, term_counts
 
@@ -1381,7 +1426,7 @@ def find_papers(
         raise click.UsageError("Give TERMS, or a paper to expand with --seed.")
     if not terms:
         for hit in _expand_citations(
-            list(seeds), direction, per_seed, graph, repo_limit
+            list(seeds), direction, per_seed, graph, repo_limit, neighbours
         ):
             _echo_neighbour(hit)
         return
@@ -1415,6 +1460,7 @@ def find_papers(
             per_seed,
             graph,
             repo_limit,
+            neighbours,
         ):
             _echo_neighbour(hit)
 

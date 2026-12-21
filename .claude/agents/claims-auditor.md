@@ -45,7 +45,28 @@ interesting too.
 **Check whether corrections propagated.** When a report withdraws one claim
 and keeps another that rested on it, the second is unsupported and nobody has
 noticed. Withdrawals in the same document as the results they undermine are
-worth reading side by side.
+worth reading side by side. The same goes for an assumption: where one
+section says a measurement contradicts something the model assumes, find
+every result that needs that assumption. If the report keeps a claim ledger,
+start there, and check that each row's "rests on" is true of the scripts.
+
+**Read the summary against the report's own tables, one sentence at a time.**
+For each headline sentence, find the row it came from. A summary that says
+"at least a fifth" above a table whose best case is 9% fails here, and so
+does "none found" above a table that holds one. This needs no rerun and is
+the cheapest check you have, so do it first.
+
+**A "none found" needs a search that could have found it.** A sweep that
+reports no second outcome, no threshold, no sign change: ask whether its grid
+and its starting states could have shown one, and look in its own output for
+the case it says is absent.
+
+**Check that "new" has a search behind it.** Where the report calls a result
+new, or a mechanism missing, list what cites the model's own paper yourself
+(`supply find-papers --seed PMID:<paper> --direction cited-by`) and read the
+titles. Say which claims are in that list. Where the report relays what a
+paper says, check whether anyone in the chain read it; a relayed reading is
+marked as one.
 
 **Test the invented part against its alternatives.** Where the author bridged
 two models with something of their own, ask what an equally defensible bridge

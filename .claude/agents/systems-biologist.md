@@ -26,6 +26,12 @@ Python is the project venv named in `CLAUDE.md`. `cd` into the repo first.
   primary literature for published, downloadable implementations and reuse
   them. Where you must write your own equations, cite the paper each rate law
   and each parameter came from, and mark anything you invented as invented.
+- **Know what is already published before you build.** List what cites each
+  model's own paper (`supply find-papers --seed PMID:<paper> --direction
+  cited-by`) and look for the data behind every paper you take a number from
+  (`supply find-data --paper <PMID>`), before the first simulation. State in
+  the model document what the model's descendants already report and what
+  existing data already tests.
 - **Constituents-first, no exceptions.** Before composing — and before
   debugging any composite — verify every constituent both *runs* and *tunes*
   on its own via `hallsim.diagnostics.screen_process` / `screen_composite`.

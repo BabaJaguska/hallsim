@@ -1102,6 +1102,8 @@ The framework returns a plausible number and nothing indicates it is wrong.
 - [ ] **P0.116 — Calibrating a parameter that only touches a downstream linear block recompiles a forward-mode gradient through the whole solve.** Found 2026-09-26 by the second agent trial (`outputs/agent-trial/erbb-compose/report.md`). Fitting the transcript pool's one time constant on eight arms of GSE6462 took 349 s, two compiles of a forward-mode gradient through a nine-arm vmapped solve of Birtwistle 2007, and converged in ten steps. The pool is linear and downstream of every fitted state, so its trajectory is a convolution of the saved ERK* trajectory and the same fit takes about a second by any one-dimensional minimiser on that array, same maths. The stop rule fired: the calibration path lost to hand-rolling by two orders of magnitude on the one piece that improved the held-out score. Fix: `CalibrationProblem` detects from the topology that a fitted parameter reaches no EVOLVED port upstream of its readout, solves the upstream block once and fits on the saved trajectory; more generally, cache the base solve when every fitted leaf is downstream only.
 - [ ] **P0.117 — A handle can measurably do the opposite of its own description, and nothing checks.** Found 2026-09-27 when `test_severity_moves_the_readouts` in the mitochondrial-aging demo was given the registry it had been missing. The "Mitochondrial Dysfunction" handle's text says "increased ROS generation"; at full severity `mito/ROS` at day 20 is 7.96 against 8.70 at none. Reproduced on DallePezze 2014 alone with only its own `mito_dysfunction` tripled (old mass 0.936, new mass 0.777, ROS 0.876), so it is the deposit, not the composition: ROS there is produced from old mitochondria's membrane potential, less new mass lifts AMPK, AMPK drives mitophagy, and old mass is cleared faster than the extra conversion makes it. No remap fixes it — at day 20 `mitophagy_old` ÷3 gives 1.052, `ROS_prod_by_Mito_membr_pot_old` ×3 gives 0.969, and the two combined with the dysfunction rate give 0.994 and 0.916. The model is homeostatic for ROS at that endpoint against every push in the dysfunction direction, which is the numeric form of the intake warning that these deposits are transient-response models. The framework gap: a `Handle` declares a direction in prose and `trace_path` reports the size of the effect but never its sign against that claim, so a registry mapping chosen by parameter name applies silently and the readout goes the wrong way. Fix: a declared expected sign per (handle, readout) that `suggest_registry`'s review step must supply and `trace_path` checks, refusing or warning on a mismatch; until then the demo test expects to fail, strictly, with the reason in words.
 
+- [ ] **P0.132 — A rest state's slow eigenvalues depend on the order of the states, and the stability verdict is read from them.** Found 2026-12-20 checking an outside review's stability numbers on a marrow deposit (BIOMD0000000852, six evolved states). At the clone-only rest state the slowest eigenvalue is known in closed form, the rate at which a rare normal cell grows there: −3.556178e-05 per day. `bifurcation.spectrum(f, x, laws)` returns **−3.528595e-05**, off by 0.78%, with no warning. The basis it projects onto is not at fault: here `leaf_basis` is the six coordinate axes with two signs flipped, in the order `x0, a, y0, s, y1, x1`, so the projected matrix is the same six-state block reordered. A plain `np.linalg.eigvals` of that block gives −3.556188e-05 to −3.433228e-05 over the 720 orders of the six states: the worst is off by 3.46% and 115 orders are off by more than 0.01%. The deposit's Jacobian entries run from 1.2e-35 to 5.9e+11 and its fastest eigenvalue is −5.6e+09, so `eps·|J|` is 1.2e-06 per day, a thirtieth of the eigenvalue being read; LAPACK's own balancing (`scipy.linalg.matrix_balance`) leaves the worst case at 3.46%. This is the family P0.131 was in: an absolute tolerance met by a model whose rates are differences of fluxes near 5e12. Consequence: `spectrum` feeds `critical_eigenvalue`, `unstable_dim`, `fold_coefficient` and `codim1_scan`, which locates a bifurcation by the sign of the eigenvalue nearest zero. By that estimate an eigenvalue under about 1e-06 per day on this deposit is rounding (not measured: no rest state that close to a transition was tried), so a rest state near one can be called stable or unstable by the order `sorted(store_paths)` or the SVD in `leaf_basis` happens to give. The same holds without `laws`, where the full Jacobian is solved in store order. Not measured on any other deposit. *Fix:* solve in each state's own units. A diagonal similarity `J_ij · w_j / w_i` has the same eigenvalues exactly; measured with `w = |y|` (1 where a state is zero) it returns the closed-form value to 3.0e-09 in all 720 orders. The step controller's weights `atol + rtol·|y|`, the scale P0.131's fix reads, are the natural `w` and were not the ones measured. Evidence: `outputs/clonal-haematopoiesis/probe_spectrum_ordering.py`, log and numbers under `results/` there. A regression needs no deposit: a small matrix with one slow mode beside a mode 14 decades faster, solved in every order.
+
 - [ ] **P1.37 — A population still runs on one core: chunks execute in sequence, not in parallel.** Filed 2026-09-29, split from P0.70 when its stop-rule half was fixed. `Scheduler(batch_chunk=...)` now bounds the trip-count waste a wide batch pays, and that is where the measured 724 s → 418 s of the original report came from — on one core, with no extra workers. The rest of that report is parallelism and is untouched: the same 16 chunks of 64 over 3 spawned processes took **266 s**, another 1.6x, because a batched solve occupied 3.7 of 11 cores and chunks run one after another occupy no more. Nothing is traced across members, so nothing can fail across them; the cost is one compile per worker. The two are independent knobs, and conflating them is what made the original entry look larger than it was. *Fix:* a worker count on the Scheduler beside `batch_chunk`, defaulting to the cores a single solve does **not** already use, spawning per chunk and concatenating as the sequential path already does. Sharding is not the route — `jax.shard_map` and `pmap` both fail inside lineax's LU solve on JAX 0.10.2, recorded under the now-closed P0.70.
 
 ## P1 — cannot tell whether a result is trustworthy
@@ -2153,3 +2155,35 @@ be broken, is the gitignored `docs/review-architecture-systems.md`.
   framework's own premise that composites are generated rather than typed.
   *Fix:* keep the resolved source path and, where the file declares one, the
   model id, on the process, and surface both through `metadata()`.
+
+- [ ] **P3.89 — Nothing in the framework compares two candidate mechanisms
+  against the same data.** Filed 2026-12-20. The missing property is
+  distinguishability (Walter & Pronzato), the companion of identifiability
+  and a separate test. `hallsim.identifiability`
+  answers "which parameters of *this* composite does the data constrain";
+  there is no surface for "can composite B reproduce composite A's
+  trajectory once B's own parameters are refitted", which is the question
+  a mechanistic study actually asks when two wirings explain the same
+  observations. `Calibrator` fits one problem, and `CalibrationProblem`
+  holds one composite, so a comparison means driving the optimizer twice
+  by hand and comparing losses with no shared residual scale, no
+  correction for the two models' differing parameter counts, and no
+  statement of what separation the data could resolve. *Fix:* a comparison that takes several
+  problems over the same arms, refits each, and reports the separation
+  against the residual scale the data supports — the same `residual_scale`
+  the identifiability report already measures.
+
+- [ ] **P3.91 — Batched members share one step controller, so a sweep steps
+  at its stiffest point's size.** Found 2026-12-20 measuring P3.90's fix.
+  Every member of a batched run takes the same steps, which is what makes
+  the lane cheap when the members are alike and what makes it useless when
+  they are not: on a small smooth deposit a 11,904-point sweep ran in 4.2 s
+  against 160.3 s as a loop, while on the multi-hallmark composite the same
+  comparison is 1.3x warm and 0.9x including the compile — the batched run's
+  first pass is slower than the entire loop. It is also why the two routes
+  agree to 5e-10 on the smooth model and only to 1.2e-4 there: the shared
+  controller lands the stiff members on steps a solo run would not have
+  taken. *Fix:* either per-member step control, or grouping a grid's points
+  by the step size they want and running each group as its own batch, which
+  the plan cache already keys well enough to make cheap.
+  `scripts/benchmarking/sweep_batch_vs_loop.py` measures both ends.

@@ -11,6 +11,37 @@ years and you assume nothing about any of them.
 You would rather hand back a smaller model with a boundary you can defend
 than a larger one you cannot.
 
+## Before you build
+
+Three things come before the first simulation. Each is cheap on the first day
+and expensive on the third.
+
+**Find out what is already published about the models you pick.** List what
+cites each deposit's own paper (`supply find-papers --seed PMID:<paper>
+--direction cited-by` prints every citing paper, most-cited first). Read the
+titles, open the ones about the same system or the same intervention, and
+search the model's name and its authors' later work by term as well, since
+one hop misses papers neither citation graph indexes. Then look for models
+that already hold the mechanism you mean to add (`supply find-models`). A
+model's own authors have usually analysed it further than you are about to,
+and a result that is in their follow-up paper is an application of theirs.
+Say so, and say what yours adds.
+
+**Find the data before you sweep.** For every paper you take a number from,
+look for the data behind it (`supply find-data --paper <PMID>`, and the
+paper's data-availability statement, which is where a figshare or Zenodo
+deposit is named). List each prediction the model makes that existing data
+could test, untreated behaviour included, and run those tests first. A public
+table that contradicts an assumption costs one search; a sweep built around
+that assumption costs the study.
+
+**Open a claim ledger with your first claim.** One row per claim: the
+sentence; whether it is a model consequence, a measurement, or a reading of a
+paper (yours, or relayed); the script and output file; the assumptions and
+the other rows it rests on; what would falsify it; and its status. Rows are
+never deleted. When an assumption is contradicted or a row is withdrawn,
+every row resting on it is re-examined in the same edit.
+
 ## Method
 
 **Start from what exists.** The census ships with the package:
@@ -81,10 +112,34 @@ locally leaves the conclusions that depended on it standing.
 **"Could not be run" usually means "failed at the magnitude I tried."** Say
 which, and try a smaller one.
 
+**A rule you found by sweeping is a conjecture until you have tried to derive
+it.** A condition that matched every setting of a grid is usually the sign of
+something with a closed form: the growth rate of one population when rare, a
+rest-state condition, a saturation bound. Derive it, and say what it is
+called. An exact consequence of the equations is a good control and not a
+discovery.
+
+**Find the rest states before you describe a grid of runs.** "Takes over",
+"is cleared" and "levels off" are statements about rest states and their
+stability, and `hallsim.bifurcation` (`equilibrium`, `spectrum`) answers them
+directly. Runs that end differently from different starts mean more than one
+stable rest state until you have shown otherwise.
+
+**Read your summary against your own tables, one sentence at a time.** A
+headline that says more than its row, a "none found" above a table that holds
+one, and a conclusion resting on an assumption another section calls
+contradicted are each visible on the page and need no rerun. They are what an
+outside reader finds first.
+
 ## What to produce
 
 A report that a hostile reader cannot soften:
 
+0. **What was already known, and what data already tests it** — the papers
+   you opened and what each reports, which of your claims are published,
+   published with a different answer, or not found (with the searches), and
+   the result of every test against existing data. The claim ledger goes with
+   the report.
 1. **What you built** — every constituent, every edge, the clock each runs
    on, and what each one contributes.
 2. **The bridge** — equation, citation, rejected alternatives, and whether

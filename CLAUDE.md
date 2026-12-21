@@ -47,8 +47,11 @@ consumes or reads a quantity without producing it is the downstream half of a
 composite, and the producer is an edge to attach; narrow to `--role produces`
 only when the deposit itself must supply the quantity. `--expand N` or
 `--seed PMID` (also on `find-papers`) follows papers one hop through the
-citation graph and lists only what passes the same screens — the seed's
-descendants and the data it was fitted to, which no text query reaches. Importers: SBML, COPASI `.cps`, XPPAUT `.ode`, and
+citation graph — the seed's descendants and the data it was fitted to, which
+no text query reaches. `--neighbours artefacts` (the default here) lists only
+what passes the same screens; `--neighbours all` (the default on
+`find-papers`) lists every paper reached, unread, and is how to learn what has
+already been built on a model's paper **before** modelling from it. Importers: SBML, COPASI `.cps`, XPPAUT `.ode`, and
 CellML `.cellml`, which is read through Myokit and written as SBML on the way
 in, the same route `.cps` takes. `simulate screen MODEL --source REPO` triages
 a hit from any repository the search lists (`intake.screen_model`: ModelDB's
@@ -153,6 +156,8 @@ These decide whether the framework is fast. Violating one is a performance bug, 
 
 **A dimension you sweep belongs in a traced array, never in the topology.** Topology is static, so wiring a process to the thing being varied — the perturbed gene, the dosed species, the genotype — makes every arm a fresh treedef and a fresh compile. Give one process the whole panel and select with a traced vector instead; the topology is then identical across arms and `vmap` maps over them. Measured: 0 recompiles after the first arm, against one compile each. When the thing that varies is a *parameter per member of a population*, declare it with `Composite.with_member_params` and the batch lane maps the rows with the state: a panel gathered by a member index carried as a state costs 3× on the gradient at 2,000 members, and a latent carried as a state is read and exponentiated inside every stage instead of once. A trace measured per member is a `ProfileSource` with its `levels` declared the same way, never one INPUT path per sample: seven knots riding in the state cost 2.6× on the gradient at 2,000 members.
 
+**A parameter sweep is that same batch lane, not a loop and not a calibration.** Trying N parameter combinations and trying N individuals are one operation: `Scheduler.sweep(composite, points, start=...)` runs the whole grid in one trace and one solve, with `sweep.grid` for the product, `sweep.points_from_variants` when a point is a setting (handle severities, a recoded ratio) rather than a value, and `SweepResult.final` to start a second stretch from each point's own end state. Never loop `run` over parameter values, and do not reach for `Calibrator` — a sweep against a fixed target has no descent in it, so the fitting machinery is answering a question nobody asked. Measured on a small smooth deposit, 11,904 points: 160.3 s as a loop against 4.2 s swept. The margin is the model's, not the framework's — batched members share one step controller, so on a stiff multi-group composite the same comparison is 1.3×; express it as a sweep anyway, because that is what it is.
+
 **Tracing is not compilation.** The XLA compile cache is keyed *on the trace*, so an unjitted function reuses the compiled executable but must re-trace to look it up. "0 recompiles" is necessary, not sufficient — a re-traced `lax.scan` of N `diffeqsolve` bodies costs hundreds of ms per call with zero recompiles. Measure trace cost, not just `jax.log_compiles`.
 
 **Nothing inside a compiled run raises.** A check that raises from compiled code — `eqx.error_if`, diffrax's argument checks on a traced `t0`/`t1`/`dt0`/`ts`, the linear-solve check in an implicit solver's tangent — is a host callback, and XLA's persistent cache stores no program that holds one, so every new process compiles that run again. A failure travels as data (the group's `RESULTS` code and `step_collapsed`) and is raised where the output leaves the program (`Scheduler._guard`); a third-party solve is traced under `hallsim.tracing.checks_as_nan`. `test_a_compiled_run_holds_no_host_callback` holds this for every lane; `scripts/benchmarking/first_run_cost.py` prints `not_in_cache` for a real composite.
@@ -253,6 +258,21 @@ The framework exists to be worth using. Every instance of this is evidence it cu
 - **Three readout provenances, reported apart.** A correspondence in `hallsim.gene_reporters` is `derived` — an identity join of a species' annotation against the identifiers a dataset measures (`derive_readouts`), automatic and unfittable, so it is an instrument, and only an `is` annotation joins: a port keeps every annotation with its qualifier in `Port.annotations`, and one taken on with `accept=("isEncodedBy",)` comes back `supplied`; `supplied` — stated at the call site where no identifier exists, which is an assumption and is owed a reason; or `fitted` — a regulon head (TF activity → regulon → transcriptome), which is a model and needs priors, identifiability screening and a held-out split over **perturbations**. `ConcordanceResult.by_provenance` keeps them apart; never merge them into one number.
 - **No reporter set ships, and none is to be added.** A list in the library becomes the list everyone scores against whatever their biology, and it primes every user to the handful of species that already exist. Where a species carries no identifier, the answer is the caller's judgement at the call site — never a curated table, an alias list, or a "starter" set in `src/`. Domain reporter lists live with the model that owns them, under `demos/`.
 - **Calibration targets mechanism parameters and readout-head gains, never a derived or supplied correspondence.**
+- **A fit is not a result until the identifiability report has run.**
+  `hallsim.identifiability` is the Fisher-information screen over a
+  `CalibrationProblem`: `identifiability_report` classifies every fitted
+  parameter structural / practical / identifiable and names the set to
+  freeze, `structural_redundancy` is the collinearity pass on the composite
+  alone, and `choose_fittable` picks the set the data can carry.
+  `Calibrator` runs them; call them directly for a bare problem. It answers
+  "which parameters does this data constrain", not "which of two candidate
+  mechanisms is it" — there is no model-comparison surface yet.
+- **An observable that is not one store path is a process, not arithmetic
+  on the side.** A `Readout` reads a single path, so a total, a ratio or a
+  share belongs in `models.observer` (`SumObserver`, `ShareObserver`) wired
+  as an ASSIGNED path the fit and the figures both read.
+  `gene_reporters.trajectory_readouts` then turns those paths into
+  reporters for an arm with no reference.
 - **Held-out splits are mandatory** for any reported concordance number. Same-data calibrate-and-evaluate is curve-fit, not concordance. Test on held-out data, not training data.
 - **Constituents-first rule (always, no exceptions): before composing — and before debugging a composite — verify every constituent both *runs* and *tunes* on its own.** "Runs" = a successful solver result, bounded and tolerance-insensitive (`numerical_check`). "Tunes" = a forward-mode gradient of a summary w.r.t. one parameter is finite. A composite can only be as healthy as its parts; when one misbehaves, re-run this check first — if each part is fine, the bug is in the *composition* (coupling edge, shared tolerance, timescale grouping, reconciliation).
 - Seek to understand why composites fail to converge rather than brute-forcing solvers.

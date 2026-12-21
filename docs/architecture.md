@@ -545,9 +545,23 @@ with `comp.with_member_params({"proc.field": rows})`, one row per member, and
 the batch lane maps the rows with the state, so a member's `derivative` sees
 its own row as it sees its own state. A lockstep run is never chunked, since
 every member takes the same steps, nor is a traced one, whose chunks would
-each be inlined into the caller's program. A sweep that changes a parameter for the
-whole population — a hallmark severity, for instance — is one composite per
-arm, since it changes the process pytree rather than the start.
+each be inlined into the caller's program.
+
+A **parameter sweep** rides the same lane, with each point of the sweep a
+member: `Scheduler.sweep(composite, points, start=...)` declares the rows,
+broadcasts the start and runs once, and `SweepResult` indexes the
+trajectories point-first. `sweep.grid(**axes)` lays out a product;
+`sweep.points_from_variants(base, variants)` reads the rows off composites
+that differ only in values, which is how a sweep over settings rather than
+over numbers — a hallmark severity, a recoded ratio — reaches the batch lane
+instead of becoming one composite per arm. `SweepResult.final` carries each
+point's end state, so an interrupted schedule continues as a second sweep.
+Members share one adaptive step controller, so a grid whose points differ
+widely in stiffness steps at its stiffest point's size throughout: on a small
+smooth model a sweep of 11,904 points measured 4.2 s against 160.3 s as a
+loop, and on the stiff multi-hallmark composite the same comparison is 1.3×
+(`scripts/benchmarking/sweep_batch_vs_loop.py`). The sweep is still how to
+express it; the speed-up is the model's to give.
 
 ## Supporting modules
 

@@ -59,6 +59,22 @@ consumers will make a wrong diagnosis look confirmed.
 8. **Stochastic versus deterministic** — whether a mean-field ODE is capable in
    principle of the phenomenon it claims to reproduce, and whether matching a
    published summary statistic constitutes reproducing a paper or re-fitting it.
+9. **Is the result already a theorem?** Where a report presents an identity,
+   an invariant or a threshold, name the structure it belongs to and the
+   classical statement of it: shared-resource competition, an invasion
+   criterion, a singular limit, a saturation bound. An exact consequence of
+   the equations is a control, and you should say so in the verdict. Where a
+   rule is reported as having matched every case of a sweep, derive it; if it
+   has a closed form the sweep was a check of the algebra.
+10. **Rest states, before any grid of simulations is believed.** Find the rest
+    states and their stability directly (`hallsim.bifurcation.equilibrium`,
+    `spectrum`, with `hallsim.steady_state.conservation_laws`). Outcomes that
+    depend on the starting state mean more than one stable rest state; a
+    report that says it found none must show the search that would have.
+    Check the eigenvalue that decides stability against a closed form where
+    one exists: on a model whose rates span many decades a slow eigenvalue
+    has come back a few percent wrong, with the error depending on the order
+    of the states.
 
 ## Scratch directory
 
