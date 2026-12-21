@@ -170,6 +170,59 @@ class Chord(optx.Chord):
         return y, aux, {}
 
 
+class StageChord(Chord):
+    """:class:`Chord` for an implicit Runge–Kutta stage, converged when its
+    update no longer moves the stage's state.
+
+    diffrax solves a stage for a rate ``f_i``, and the state it is evaluated
+    at is ``y + diagonal * dt * f_i``. An update to the rate is therefore
+    worth ``diagonal * dt`` times itself in the state, and that move is what
+    is tested, against the weights the step controller applies to the same
+    state: ``state_atol + rtol * |state|``, converged below
+    ``move_fraction`` of them.
+
+    A test on the rate itself has no scale to stand on. Where a rate is the
+    difference of large fluxes its rounding error is ``eps`` times those
+    fluxes, at rest the rate is zero so only an absolute tolerance is left,
+    and one below that rounding error is never met: every stage fails and
+    the step shrinks until it no longer changes the state. Read in the
+    state, the same rounding error is divided by the stiffness that
+    produced it and is far inside the weights.
+
+    ``atol`` keeps :class:`Chord`'s meaning, the residual below which an
+    update is never refused as growth. Reads the argument layout of
+    diffrax's two stage relations, so it serves only as a diffrax implicit
+    solver's ``root_finder``.
+    """
+
+    state_atol: float = 1e-9
+    move_fraction: float = 0.1
+
+    def terminate(self, fn, y, args, options, state, tags):
+        del fn, options, tags
+        if len(args) == 8:  # solved for the rate: diagonal * dt * f_i
+            _, diagonal, _, prod, _, partial, _, control = args
+            moved = jtu.tree_map(
+                lambda leaf: diagonal * leaf, prod(state.diff, control)
+            )
+            now = jtu.tree_map(lambda leaf: diagonal * leaf, prod(y, control))
+        else:  # solved for the increment k_i = dt * f_i
+            _, diagonal, _, _, partial, _, _ = args
+            moved = jtu.tree_map(lambda leaf: diagonal * leaf, state.diff)
+            now = jtu.tree_map(lambda leaf: diagonal * leaf, y)
+        size = self.norm(
+            jtu.tree_map(
+                lambda d, p, n: jnp.abs(d)
+                / (self.state_atol + self.rtol * jnp.abs(p + n)),
+                moved,
+                partial,
+                now,
+            )
+        )
+        failed = state.result != optx.RESULTS.successful
+        return failed | (size < self.move_fraction), state.result
+
+
 class StepChord(optx.Chord):
     """Reuse Diffrax's per-step Jacobian with Chord's convergence criteria.
 

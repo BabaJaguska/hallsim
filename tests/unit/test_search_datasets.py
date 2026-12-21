@@ -1119,3 +1119,17 @@ def test_a_deposit_listed_by_several_sources_comes_back_once():
     ]
     # Without the original, the first copy stands in for it.
     assert [c.accession for c in datasets.distinct(found[:2])] == ["GSE80859"]
+
+
+def test_a_data_source_that_did_not_answer_is_named(monkeypatch):
+    def down(query, limit=25, **_):
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(
+        datasets,
+        "SOURCES",
+        {"down": down, "empty": lambda query, limit=25, **_: []},
+    )
+    hits = datasets.search_for_dataset("x", sources=["down", "empty"])
+    assert hits == []
+    assert hits.unanswered == {"down": "The read operation timed out"}

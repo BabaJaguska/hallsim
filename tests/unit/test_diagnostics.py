@@ -71,6 +71,36 @@ def test_screenreport_ok_logic(kwargs, expected):
     assert report.ok is expected
 
 
+@pytest.mark.parametrize(
+    "field, value, named",
+    [
+        ("did_not_construct", True, "did_not_construct"),
+        ("exploding", True, "exploding"),
+        ("vanishing", True, "vanishing"),
+        ("tolerance_sensitive", True, "tolerance_sensitive"),
+        ("negative", True, "negative"),
+        ("growing", True, "growing"),
+        ("tunes", False, "not_tunable"),
+    ],
+)
+def test_a_report_that_is_not_ok_names_the_check(field, value, named):
+    """Each check that gates ``ok`` is in ``failed`` and in the printed
+    verdict, so no report reads "ok" while ``ok`` is False."""
+    flags = dict(
+        name="m",
+        exploding=False,
+        vanishing=False,
+        tolerance_sensitive=False,
+        max_abs=1.0,
+        tol_rel_diff=1e-4,
+        tunes=True,
+    )
+    assert str(NumericalReport(**flags)).split()[1] == "ok"
+    report = NumericalReport(**{**flags, field: value})
+    assert not report.ok and report.failed == (named,)
+    assert named.upper().replace("_", "-") in str(report)
+
+
 def test_check_tunability_opt_out_skips_gradient():
     """``check_tunability=False`` skips the jvp probe — ``tunes`` stays None."""
     gz = process_from_sbml(

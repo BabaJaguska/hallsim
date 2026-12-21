@@ -35,6 +35,7 @@ import ppx
 
 from hallsim.search.fetch import (
     USER_AGENT,
+    Hits,
     cache_dir,
     cached_index,
     cached_json,
@@ -2240,9 +2241,12 @@ def search_for_dataset(
 ) -> list[DatasetCandidate]:
     """Search the data repositories for ``query``: :data:`DEFAULT_SOURCES`
     unless ``sources`` names others. A source that errors is logged and
-    skipped; a deposit listed by several sources comes back once."""
+    skipped, and named with its error in the result's ``unanswered``
+    (:class:`~hallsim.search.fetch.Hits`); a deposit listed by several
+    sources comes back once."""
     names = sources if sources is not None else list(DEFAULT_SOURCES)
     found: list[DatasetCandidate] = []
+    unanswered: dict[str, str] = {}
     for name in names:
         search = SOURCES.get(name)
         if search is None:
@@ -2251,7 +2255,8 @@ def search_for_dataset(
             found.extend(search(query, limit=limit, **kwargs))
         except Exception as exc:  # noqa: BLE001 - a dead repository
             log.warning("source %r failed for '%s': %s", name, query, exc)
-    return distinct(found)
+            unanswered[name] = str(exc) or type(exc).__name__
+    return Hits(distinct(found), unanswered)
 
 
 # ── A paper's own data, through Europe PMC ──────────────────────────

@@ -120,19 +120,25 @@ class NumericalReport:
     terminal: tuple[str, ...] = ()
 
     @property
+    def failed(self) -> tuple[str, ...]:
+        """The checks that keep :attr:`ok` False, by name: the report's own
+        flags, and ``not_tunable`` for ``tunes is False``. Empty when ok."""
+        hit = {
+            "did_not_construct": self.did_not_construct,
+            "exploding": self.exploding,
+            "vanishing": self.vanishing,
+            "tolerance_sensitive": self.tolerance_sensitive,
+            "negative": self.negative,
+            "growing": self.growing,
+            "not_tunable": self.tunes is False,
+        }
+        return tuple(name for name, failed in hit.items() if failed)
+
+    @property
     def ok(self) -> bool:
-        """No concerns at all — every check clean."""
-        return (
-            not (
-                self.did_not_construct
-                or self.exploding
-                or self.vanishing
-                or self.tolerance_sensitive
-                or self.negative
-                or self.growing
-            )
-            and self.tunes is not False
-        )
+        """No concerns at all — every check clean. :attr:`failed` names the
+        ones that are not."""
+        return not self.failed
 
     @property
     def blocking(self) -> bool:
@@ -211,24 +217,12 @@ class NumericalReport:
         return self.rtol_tight if self.tolerance_sensitive else self.rtol_loose
 
     def __str__(self) -> str:
-        flags = []
-        if self.did_not_construct:
-            flags.append("DID-NOT-CONSTRUCT")
-        if self.exploding:
-            flags.append("EXPLODING")
-        if self.vanishing:
-            flags.append("VANISHING")
+        flags = [name.upper().replace("_", "-") for name in self.failed]
         if self.undriven:
             flags.append("UNDRIVEN")
-        if self.tolerance_sensitive:
-            flags.append("TOLERANCE-SENSITIVE")
-        if self.negative:
-            flags.append("NEGATIVE-DOMAIN")
         if self.not_at_rest:
             flags.append("NOT-AT-REST")
-        if self.tunes is False:
-            flags.append("NON-TUNABLE")
-        elif self.tunes is None:
+        if self.tunes is None:
             flags.append("TUNABILITY-NOT-CHECKED")
         if self.framework_suspect:
             flags.append("FRAMEWORK-SUSPECT")

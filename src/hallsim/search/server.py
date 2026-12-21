@@ -23,19 +23,23 @@ from hallsim.search.datasets import (
     paper_data,
     search_for_dataset,
 )
-from hallsim.search.fetch import index_notice
+from hallsim.search.fetch import index_notice, unanswered_notices
 from hallsim.search.models import DEFAULT_SOURCES as MODEL_DEFAULT_SOURCES
 from hallsim.search.models import SOURCES as MODEL_SOURCES
 from hallsim.search.models import named_sources
 from hallsim.search.models import search_for_model
 
 
-def answer(hits: list[dict], sources) -> dict:
-    """A search's hits with what its reader should know about the indexes
-    behind them: ``notices`` names each source answered from an index past
-    its time, or not on this machine yet."""
+def answer(hits: list[dict], sources, unanswered=()) -> dict:
+    """A search's hits with what its reader should know about where they
+    came from: ``notices`` names each source answered from an index past
+    its time, or not on this machine yet, and each source in
+    ``unanswered`` that gave no answer at all."""
     notices = [index_notice(name) for name in sources]
-    return {"hits": hits, "notices": [n for n in notices if n]}
+    return {
+        "hits": hits,
+        "notices": [n for n in notices if n] + list(unanswered),
+    }
 
 
 def dataset_record(cand: DatasetCandidate) -> dict:
@@ -75,12 +79,14 @@ def build_server(name: str = "hallsim-search"):
         PMC supplements, and ``sources`` can name any from ``sources()``.
         ``hits`` are the deposits; ``notices`` says which sources answered
         from an index past its time or have none on this machine yet, and
-        so may be missing recent deposits. The search itself never
-        downloads one."""
+        so may be missing recent deposits, and which gave no answer at
+        all, so that nothing from them is not "no such model". The search
+        itself never downloads one."""
         hits = search_for_model(query, limit=limit, sources=sources)
         return answer(
             [asdict(c) for c in hits],
             named_sources(sources) or MODEL_DEFAULT_SOURCES,
+            unanswered_notices(query, hits),
         )
 
     @mcp.tool
@@ -102,7 +108,9 @@ def build_server(name: str = "hallsim-search"):
             query, limit=limit, sources=names, organism=organism
         )
         return answer(
-            [dataset_record(c) for c in hits], names or DEFAULT_SOURCES
+            [dataset_record(c) for c in hits],
+            names or DEFAULT_SOURCES,
+            unanswered_notices(query, hits),
         )
 
     @mcp.tool

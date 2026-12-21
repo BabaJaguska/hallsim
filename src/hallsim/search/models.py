@@ -21,6 +21,7 @@ from pathlib import Path
 
 from hallsim.search.fetch import (
     USER_AGENT,
+    Hits,
     atomic_write,
     cache_dir,
     cached_index,
@@ -951,7 +952,9 @@ def search_for_model(
     ``["all"]``.
 
     A source that errors is logged and skipped, so one repository being down
-    does not abort a swarm run. Returns candidates in source-registration
+    does not abort a swarm run, and is named with its error in the result's
+    ``unanswered`` (:class:`~hallsim.search.fetch.Hits`): nothing from it
+    is not "no such model". Returns candidates in source-registration
     order; ranking within a source is the repository's own.
     """
     import time
@@ -972,20 +975,23 @@ def search_for_model(
             hits = search(query, limit=limit, **_accepted(search, kwargs))
         except Exception as exc:  # a dead repository is not a failed run
             log.warning("source %r failed for '%s': %s", name, query, exc)
-            hits = []
+            return [], str(exc) or type(exc).__name__
         log.info(
             "source %r: %d hits in %.1fs",
             name,
             len(hits),
             time.perf_counter() - started,
         )
-        return hits
+        return hits, None
 
     # Repositories answer in parallel, so an unreachable one costs its own
     # timeout rather than adding it to every other's; order is preserved.
     with ThreadPoolExecutor(max_workers=max(1, len(names))) as pool:
         results = list(pool.map(ask, names))
-    return [c for hits in results for c in hits]
+    return Hits(
+        (c for hits, _ in results for c in hits),
+        {n: error for n, (_, error) in zip(names, results) if error},
+    )
 
 
 def _accepted(search, kwargs: dict) -> dict:

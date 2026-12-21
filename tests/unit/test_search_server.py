@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from hallsim.search import server
+from hallsim.search import fetch, server
 from hallsim.search.datasets import DatasetCandidate, Design
 from hallsim.search.models import ModelCandidate
 
@@ -88,6 +88,20 @@ def test_the_tools_are_thin_calls_into_the_search(monkeypatch):
     assert found["notices"] == []
     wide = _call(mcp, "find_models", query="p53", sources=["all"])
     assert wide["notices"] == ["the jws index is from 2026-10-10"]
+    monkeypatch.setattr(
+        server,
+        "search_for_model",
+        lambda query, limit=25, sources=None: fetch.Hits(
+            [], {"biomodels": "HTTP Error 502"}
+        ),
+    )
+    assert _call(mcp, "find_models", query="p53") == {
+        "hits": [],
+        "notices": [
+            "biomodels gave no answer for 'p53' (HTTP Error 502), which is "
+            "not zero hits: ask it again"
+        ],
+    }
     listed = _call(mcp, "sources")
     assert (
         listed["data_default"][0] == "omicsdi"

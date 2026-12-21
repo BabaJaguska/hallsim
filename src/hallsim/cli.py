@@ -787,6 +787,7 @@ def find_models(
     from collections import Counter
 
     from hallsim.candidates import ROLES, species_roles
+    from hallsim.search.fetch import unanswered_notices
     from hallsim.search.models import (
         DEFAULT_SOURCES,
         named_sources,
@@ -794,9 +795,11 @@ def find_models(
     )
 
     src = sources.split(",") if sources else None
-    seen, cands = set(), []
+    seen, cands, unanswered = set(), [], []
     for term in query:
-        for c in search_for_model(term, limit=limit, sources=src):
+        found = search_for_model(term, limit=limit, sources=src)
+        unanswered += unanswered_notices(term, found)
+        for c in found:
             if c.id not in seen:
                 seen.add(c.id)
                 cands.append(c)
@@ -806,6 +809,8 @@ def find_models(
         f"{'y' if len(query) == 1 else 'ies'}, asked of {', '.join(asked)}"
         + ("" if src else " (`--sources all` asks the other repositories)")
     )
+    for notice in unanswered:
+        click.echo(f"  {notice}")
     wanted = tuple(roles) or ROLES
     rows = species_roles(cands, pattern, roles=wanted)
     # A re-hosted deposit is screened under its BioModels accession, so a
@@ -1091,6 +1096,7 @@ def find_data(query, limit, organism, sources, composite, paper, check):
         supply find-data "interferon time course" --limit 8
     """
     from hallsim.candidates import coverage, loader_route
+    from hallsim.search.fetch import unanswered_notices
     from hallsim.search.datasets import (
         SOURCES,
         datasets_of,
@@ -1117,13 +1123,16 @@ def find_data(query, limit, organism, sources, composite, paper, check):
         if isinstance(comp, Page):
             comp = comp.composite
     hits = list(datasets_of(paper, with_files=True)) if paper else []
+    unanswered = []
     for term in query:
-        hits += search_for_dataset(
+        found = search_for_dataset(
             term,
             limit=limit,
             sources=list(sources) or None,
             organism=organism,
         )
+        unanswered += unanswered_notices(term, found)
+        hits += found
     hits = distinct(hits)
     covered = {}
     if comp is not None:
@@ -1137,6 +1146,8 @@ def find_data(query, limit, organism, sources, composite, paper, check):
         )
     )
     click.echo(f"{len(hits)} datasets")
+    for notice in unanswered:
+        click.echo(f"  {notice}")
     for d in hits:
         click.echo(
             f"\n{d.accession:14s} {d.short_kind:<14.14s} "

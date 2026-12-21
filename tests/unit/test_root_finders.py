@@ -9,7 +9,7 @@ import pytest
 
 from hallsim.composite import Composite
 from hallsim.process import Port, PortRole, Process
-from hallsim.root_finders import Chord, StepChord
+from hallsim.root_finders import Chord, StageChord, StepChord
 from hallsim.scheduler import Scheduler
 
 
@@ -33,6 +33,51 @@ def test_the_scheduler_chord_stops_diverging_with_a_finite_iterate():
     assert jnp.isfinite(ours.value)
     assert ours.result == optx.RESULTS.nonlinear_divergence
     assert isinstance(Scheduler().implicit_solver.root_finder, Chord)
+
+
+class Turnover(Process):
+    """A pool of 3.9e10 held by a supply of 5e12 against its own loss: at
+    rest the rate is the difference of two fluxes of 5e12, which a double
+    knows to about 1e-3."""
+
+    supply: float = 5.0e12
+    loss: float = 129.0
+
+    def ports_schema(self):
+        return {
+            "x": Port(
+                role=PortRole.EVOLVED,
+                default=self.supply / self.loss,
+                units="uM",
+            )
+        }
+
+    def derivative(self, t, state):
+        return {"x": self.supply - self.loss * state["x"]}
+
+
+def _run_turnover(root_finder=None):
+    comp = Composite({"pool": Turnover()}, semantic_validation=False)
+    solver = {} if root_finder is None else {"root_finder": root_finder}
+    return Scheduler(
+        implicit_solver=dfx.Kvaerno5(**solver), throw=False, max_steps=20_000
+    ).run(comp, t_span=(0.0, 1000.0), macro_dt=1000.0, save_dt=1000.0)
+
+
+def test_a_model_at_rest_integrates_when_its_rate_is_rounding_error():
+    """At rest the stage rate is zero and its rounding error is 1e-3. A
+    chord that asks the rate to be right to 1e-6 never converges and spends
+    the step budget; the Scheduler's asks how far the update moves the
+    state, and holds the rest state in a handful of steps."""
+    rest = float(Turnover().supply / Turnover().loss)
+    held = _run_turnover()
+    assert isinstance(Scheduler().implicit_solver.root_finder, StageChord)
+    assert bool(held.ok)
+    assert held.stats["default"]["solver"] == "Kvaerno5"
+    assert int(held.stats["default"]["num_solver_steps"]) < 100
+    assert float(held.get("pool/x")[-1]) == pytest.approx(rest, rel=1e-12)
+    on_the_rate = _run_turnover(Chord(rtol=1e-6, atol=1e-6))
+    assert not bool(on_the_rate.ok)
 
 
 class NonlinearDecay(Process):

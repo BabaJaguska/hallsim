@@ -472,6 +472,45 @@ def test_sources_are_asked_in_parallel_and_kept_in_order(monkeypatch):
     assert [h.source for h in hits] == ["a", "b", "c"]
 
 
+def test_a_source_that_did_not_answer_is_named_apart_from_an_empty_one(
+    monkeypatch,
+):
+    """A timeout and a repository holding nothing both give no candidates;
+    only the first is in ``unanswered``, and the command prints it."""
+    from click.testing import CliRunner
+
+    from hallsim.cli import supply
+
+    def down(query, limit=25, **_):
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(
+        models,
+        "SOURCES",
+        {"down": down, "empty": lambda query, limit=25, **_: []},
+    )
+    hits = models.search_for_model("stem cell", sources=["down", "empty"])
+    assert hits == []
+    assert hits.unanswered == {"down": "The read operation timed out"}
+
+    said = CliRunner().invoke(
+        supply,
+        [
+            "find-models",
+            "stem cell",
+            "--species",
+            "x",
+            "--sources",
+            "down,empty",
+        ],
+    )
+    assert (
+        "down gave no answer for 'stem cell' (The read operation timed "
+        "out), which is not zero hits: ask it again" in said.output
+    )
+    assert "empty gave no answer" not in said.output
+
+
 def test_fetch_routes_a_paper_and_a_jws_hit_to_their_files(monkeypatch):
     seen = []
     monkeypatch.setattr(

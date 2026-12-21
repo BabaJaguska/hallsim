@@ -64,7 +64,7 @@ from hallsim.config import (
     VERDICT_MEMORY_SIZE,
 )
 from hallsim.process import PortRole
-from hallsim.root_finders import Chord
+from hallsim.root_finders import StageChord
 from hallsim.solvers import is_unrolled, rolled, unrolled
 from hallsim.stiffness import (
     GroupStiffness,
@@ -779,7 +779,7 @@ class Scheduler:
     explicit_solver, implicit_solver:
         The two solvers routing chooses between. Default ``Tsit5()`` and
         ``Kvaerno5()`` running the Scheduler's chord
-        (:class:`hallsim.root_finders.Chord`: one Jacobian per nonlinear
+        (:class:`hallsim.root_finders.StageChord`: one Jacobian per nonlinear
         solve, stops on divergence, never returns a non-finite iterate).
         An implicit solver passed here gets the same chord unless its root
         finder was chosen by the caller; diffrax's default copies the step
@@ -801,13 +801,14 @@ class Scheduler:
         state duplicates what ``rtol`` already does, and freezing that scale
         at ``|y0|`` broke any state with a large dynamic range.
     newton_rtol, newton_atol:
-        Convergence tolerances of the Newton solve *inside* each implicit
-        stage — algebraic, not an accuracy target. ``newton_rtol`` defaults to
-        ``rtol``; ``newton_atol`` defaults to ``1e-6`` and is deliberately not
-        ``atol``, which on a model whose smallest state is orders below 1 asks
-        every stage to converge far past the state itself and exhausts the
-        step budget. Ignored when the passed ``implicit_solver`` carries a
-        root finder of the caller's own choosing.
+        The Newton solve *inside* each implicit stage — algebraic, not an
+        accuracy target. A stage is converged when its update moves the
+        stage's state by less than a tenth of ``atol + newton_rtol *
+        |state|``; ``newton_rtol`` defaults to ``rtol``. ``newton_atol``
+        (default ``1e-6``) is the stage residual below which an update is
+        never refused as divergence. Ignored when the passed
+        ``implicit_solver`` carries a root finder of the caller's own
+        choosing. See :class:`~hallsim.root_finders.StageChord`.
     max_steps:
         Safety limit on solver steps per macro step.
     dt0:
@@ -975,9 +976,10 @@ class Scheduler:
             auto_stiffness = False
         self.auto_solver = auto_stiffness
         # Every implicit solver here, passed or default, runs the
-        # Scheduler's root finder: optimistix's chord at `newton_atol`, one
-        # Jacobian per nonlinear solve, not diffrax's chord that copies the
-        # step controller's tolerances. That one rejects half its steps on
+        # Scheduler's root finder: optimistix's chord, one Jacobian per
+        # nonlinear solve, converged on the move it makes in the state, not
+        # diffrax's chord that tests the stage rate against the step
+        # controller's tolerances. That one rejects half its steps on
         # real biochemical RHSs once the controller tolerance is tight
         # (18 260 steps against 1 142 on DallePezze at rtol 1e-10, atol
         # 1e-12), and a user matching another tool's tolerances should not
@@ -985,9 +987,10 @@ class Scheduler:
         # the same steps on DallePezze and runs 14–34% faster, since the
         # Newton refreshes its Jacobian every iteration. A root finder the
         # caller set explicitly is theirs and stays.
-        newton = Chord(
+        newton = StageChord(
             rtol=rtol if newton_rtol is None else newton_rtol,
             atol=newton_atol,
+            state_atol=atol,
         )
         # Explicit Runge–Kutta solvers run with their stages unrolled: the
         # same steps and saves as diffrax's stage loop, without its cost on

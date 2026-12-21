@@ -95,6 +95,30 @@ def retrying(fetch, tries: int = 4, pause: float = 2.0, fatal=()):
             time.sleep(pause * (2**attempt))
 
 
+class Hits(list):
+    """A search's candidates, with the sources that gave no answer.
+
+    ``unanswered`` maps each such source to the error it raised. A source
+    that answered with nothing is absent from it: that repository holds no
+    match. One listed here was not heard from, so the search says nothing
+    about what it holds.
+    """
+
+    def __init__(self, items=(), unanswered: dict[str, str] | None = None):
+        super().__init__(items)
+        self.unanswered = dict(unanswered or {})
+
+
+def unanswered_notices(query: str, hits) -> list[str]:
+    """One sentence per source that gave ``query`` no answer, for whoever
+    reads the search: a count of zero from it is not a finding."""
+    return [
+        f"{source} gave no answer for '{query}' ({reason}), which is not "
+        f"zero hits: ask it again"
+        for source, reason in getattr(hits, "unanswered", {}).items()
+    ]
+
+
 def cached_json(key: str, fetch):
     """``fetch()``'s answer, kept on disk under ``key`` for good: a file
     list, an ontology lookup, anything a repository states once. A fetch

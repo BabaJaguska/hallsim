@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from hallsim.search.datasets import DatasetCandidate, search_for_dataset
+from hallsim.search.fetch import Hits
 from hallsim.search.models import (
     canonical_deposit,
     model_files,
@@ -388,7 +389,7 @@ def search_species(
     does not exist, since one repository not holding it says little.
     """
     hits = search_for_model(query, limit=limit, sources=sources, **kwargs)
-    return species_roles(hits, pattern, roles=roles)
+    return Hits(species_roles(hits, pattern, roles=roles), hits.unanswered)
 
 
 # ── A dataset that measures what a composite carries ────────────────
@@ -466,7 +467,7 @@ def search_measuring(
         if cov:
             kept.append((hit, cov))
     kept.sort(key=lambda hc: (-len(hc[1].paths), -hc[0].design.n_timepoints))
-    return kept
+    return Hits(kept, hits.unanswered)
 
 
 def loader_route(frame: pd.DataFrame) -> str:
