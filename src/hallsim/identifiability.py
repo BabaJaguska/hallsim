@@ -237,37 +237,60 @@ def residual_scale(
 class ConfoundedGroup:
     """Parameters the data cannot tell apart, and what it sees of them.
 
-    ``combination`` is the leading direction of the group's Fisher block in
-    log10 space, as ``{name: exponent}`` scaled so the largest exponent is
-    1: exponents all 1 mean the data sees the product, ``1`` and ``-1`` a
-    ratio. ``seen`` is how many such directions the block resolves; with
+    ``combination`` is the leading direction of the group's Fisher block, as
+    ``{name: coefficient}`` scaled so the largest is 1. In log10 coordinates
+    the coefficients are exponents: all 1 mean the data sees the product,
+    ``1`` and ``-1`` a ratio; in linear ones a sum and a difference. ``seen`` is how many such directions the block resolves; with
     ``len(names) - seen`` degrees of freedom unseen, only that many
     combinations can be fitted."""
 
     names: list[str]
     combination: dict[str, float]
     seen: int
+    coordinates: str = "log10"
 
     @property
     def combination_text(self) -> str:
-        return _product_text(self.combination)
+        return _combination_text(self.combination, self.coordinates)
 
 
-def _product_text(combination: dict[str, float], cut: float = 0.0) -> str:
-    """``a·b^-1`` for ``{a: 1, b: -1}``. Exponents below ``cut`` are counted
-    rather than written."""
+def _combination_text(
+    combination: dict[str, float], coordinates: str, cut: float = 0.0
+) -> str:
+    """``{a: 1, b: -1}`` as ``a*b^-1`` in log10 coordinates and ``a - b`` in
+    linear ones. Coefficients below ``cut`` are counted rather than written."""
     parts = []
     for name, c in combination.items():
         if abs(c) < cut:
             continue
-        if abs(c - 1.0) < 0.05:
+        if coordinates == "linear":
+            size = abs(c)
+            term = name if abs(size - 1.0) < 0.05 else f"{size:.2g}*{name}"
+            sign = "-" if c < 0 else "+"
+            parts.append(f" {sign} {term}")
+        elif abs(c - 1.0) < 0.05:
             parts.append(name)
         elif abs(c + 1.0) < 0.05:
             parts.append(f"{name}^-1")
         else:
             parts.append(f"{name}^{c:.2g}")
     small = len(combination) - len(parts)
-    return "*".join(parts) + (f" (+{small} minor)" if small else "")
+    if coordinates == "linear":
+        text = "".join(parts)
+        text = f"-{text[3:]}" if text.startswith(" - ") else text[3:]
+    else:
+        text = "*".join(parts)
+    return text + (f" (+{small} minor)" if small else "")
+
+
+def _decades(owner, std):
+    """``std`` where its unit is decades, refused where it is not."""
+    if owner.coordinates != "log10":
+        raise AttributeError(
+            f"the uncertainties are in {owner.coordinates} coordinates, not "
+            "decades; read .std"
+        )
+    return std
 
 
 @dataclasses.dataclass
@@ -275,25 +298,32 @@ class Direction:
     """A parameter combination the data see: an eigenvector of the Fisher
     information, independent of the others.
 
-    ``combination`` is ``{name: exponent}`` of the product it stands for,
-    largest first and scaled to 1. ``std_decades`` is the 1σ of that
-    product's log10, ``nan`` on an uncalibrated report; ``weak`` says it
-    exceeds the report's tolerance."""
+    ``combination`` is ``{name: coefficient}``, largest first and scaled to
+    1: the exponents of a product in log10 coordinates, the terms of a sum in
+    linear ones. ``std`` is the 1σ of that sum of coordinates (for a product,
+    of its log10, also read as ``std_decades``), ``nan`` on an uncalibrated
+    report; ``weak`` says it exceeds the report's tolerance."""
 
     combination: dict[str, float]
-    std_decades: float
+    std: float
     weak: bool
+    coordinates: str = "log10"
+
+    @property
+    def std_decades(self) -> float:
+        return _decades(self, self.std)
 
     def __str__(self) -> str:
-        return _product_text(self.combination, cut=0.1)
+        return _combination_text(self.combination, self.coordinates, cut=0.1)
 
 
 @dataclasses.dataclass
 class Tradeoff:
     """A change of parameters no measurement sees, to first order.
 
-    Moving ``parameter`` by one decade while the others move by the decades
-    in ``offset`` leaves every reporter where it was. An empty ``offset``
+    Moving ``parameter`` by 1 while the others move by the amounts in
+    ``offset`` (decades in log10 coordinates, the parameters' own units in
+    linear ones) leaves every reporter where it was. An empty ``offset``
     means ``parameter`` moves no reporter by itself. The tradeoffs of a
     report together span everything the data leave open, so fixing each
     one's ``parameter`` leaves a set the data determine."""
@@ -309,7 +339,11 @@ class Tradeoff:
 
 
 def _directions(
-    columns: np.ndarray, names: list[str], std_tol: float, calibrated: bool
+    columns: np.ndarray,
+    names: list[str],
+    std_tol: float,
+    calibrated: bool,
+    coordinates: str,
 ) -> tuple[list[Direction], list[Tradeoff]]:
     """Every combination the scaled sensitivity ``columns`` see, best
     determined first, and a basis for the rest. The parameters are split by
@@ -333,7 +367,10 @@ def _directions(
         std = 1.0 / (s * abs(lead)) if calibrated else float("nan")
         seen.append(
             Direction(
-                by_size(v / lead, range(len(v))), std, bool(std > std_tol)
+                by_size(v / lead, range(len(v))),
+                std,
+                bool(std > std_tol),
+                coordinates,
             )
         )
     if len(sv) == 0:
@@ -351,11 +388,15 @@ def _directions(
 class IdentifiabilityReport:
     """Local identifiability of a fit, from the Fisher information ``JᵀJ``.
 
-    ``fisher_diag`` is ``diag(JᵀJ)`` per parameter — the log10-space precision
-    the data carries about it, and the scale a prior must reach to do anything.
+    ``coordinates`` is what the parameters were differentiated in: ``"log10"``
+    or ``"linear"``. Every width, combination and tradeoff is in it, ``std``
+    included: decades for log10 (also ``std_decades``), the parameter's own
+    unit for linear.
+
+    ``fisher_diag`` is ``diag(JᵀJ)`` per parameter — the precision the data carries about it, and the scale a prior must reach to do anything.
 
     ``sigma`` is ``None`` on an uncalibrated report: no noise scale was
-    declared or could be estimated, so ``std_decades`` is ``nan`` for a
+    declared or could be estimated, so ``std`` is ``nan`` for a
     parameter the data determine and ``fisher_diag`` is empty. The spectrum
     is then in the reporters' units, where only its spread means anything.
     """
@@ -365,7 +406,7 @@ class IdentifiabilityReport:
         str, str
     ]  # name -> "identifiable" | "determined" | "practical" | "structural"
     rel_sensitivity: dict[str, float]  # column norm, normalized to the max
-    std_decades: dict[str, float]  # 1σ log10 uncertainty (inf if unbounded)
+    std: dict[str, float]  # 1σ in the report's coordinates (inf if unbounded)
     eigenvalues: np.ndarray  # Fisher spectrum, ascending
     correlation: np.ndarray  # parameter correlation matrix (n × n)
     confounded: list[tuple[str, str, float]]  # (a, b, corr) with |corr|≥tol
@@ -380,6 +421,12 @@ class IdentifiabilityReport:
     tradeoffs: list[Tradeoff] = dataclasses.field(default_factory=list)
     rank: int = 0  # independent parameter combinations the data see
     n_measured: int = 0
+    coordinates: str = "log10"
+
+    @property
+    def std_decades(self) -> dict[str, float]:
+        return _decades(self, self.std)
+
     groups: list[ConfoundedGroup] = dataclasses.field(default_factory=list)
     #: name -> the clamp bound its value sits on. There the bound holds the
     #: value, and the verdict says only how hard the data pull at that point.
@@ -407,13 +454,15 @@ class IdentifiabilityReport:
         }
         rows = sorted(self.names, key=lambda n: (order[self.verdict[n]], n))
         w = max(len(n) for n in self.names)
+        width = "σ (dec)" if self.coordinates == "log10" else "σ"
         lines = [
             (
-                "Identifiability (Fisher information J^T J/σ^2, log10-param "
-                f"space, {_sigma_text(self.sigma)})"
+                "Identifiability (Fisher information J^T J/σ^2, "
+                f"{self.coordinates} parameters, {_sigma_text(self.sigma)})"
                 if self.calibrated
                 else "Identifiability, UNCALIBRATED (rank of the "
-                "sensitivities, log10-param space): no noise scale was "
+                f"sensitivities, {self.coordinates} parameters): no noise "
+                "scale was "
                 "given and the residuals leave none to estimate, so no "
                 "uncertainty is reported. Pass sigma= to fit or "
                 "identifiability_report for one."
@@ -421,11 +470,11 @@ class IdentifiabilityReport:
             f"{self.n_measured} measurement(s) constrain {self.rank} of "
             f"{len(self.names)} parameter combination(s)",
             f"{'parameter':<{w}}  {'verdict':<12}{'rel.sens':>10}"
-            f"{'σ (dec)':>10}",
+            f"{width:>10}",
             "-" * (w + 34),
         ]
         for n in rows:
-            s = self.std_decades[n]
+            s = self.std[n]
             s_str = "-" if np.isnan(s) else "  inf  "
             if np.isfinite(s):
                 s_str = f"{s:.2f}"
@@ -498,9 +547,12 @@ class IdentifiabilityReport:
 
     def _direction_lines(self, most: int = 12) -> list[str]:
         """The seen combinations and the tradeoffs, ``most`` of each."""
-        lines = ["", "Combinations the data see (σ in decades):"]
+        unit = "decades"
+        if self.coordinates == "linear":
+            unit = "the parameters' own units"
+        lines = ["", f"Combinations the data see (σ in {unit}):"]
         for d in self.directions[:most]:
-            s = "-" if np.isnan(d.std_decades) else f"{d.std_decades:.2f}"
+            s = "-" if np.isnan(d.std) else f"{d.std:.2f}"
             lines.append(f"{s:>8}  {d}" + ("  [weak]" if d.weak else ""))
         if len(self.directions) > most:
             lines.append(
@@ -509,7 +561,7 @@ class IdentifiabilityReport:
             )
         if self.tradeoffs:
             lines.append(
-                "Changes the data do not see (decades, near this point):"
+                f"Changes the data do not see ({unit}, near this point):"
             )
             lines.extend(f"          {t}" for t in self.tradeoffs[:most])
             if len(self.tradeoffs) > most:
@@ -604,13 +656,24 @@ def report_from_jacobian(
     corr_tol: float = 0.95,
     std_tol: float = 1.0,
     sigma: float | None = 1.0,
+    coordinates: str = "log10",
 ) -> IdentifiabilityReport:
     """Identifiability verdicts from a sensitivity Jacobian ``∂preds/∂θ``
     (shape ``(n_residuals, n_params)``) and its parameter names — the pure
     linear-algebra core of :func:`identifiability_report`, separated so it can
     be exercised on a synthetic Jacobian without a model solve. ``sigma`` is
     the noise of every row, ``None`` for an uncalibrated report. An empty
-    Jacobian raises."""
+    Jacobian raises.
+
+    ``coordinates`` says what the columns were differentiated with respect
+    to: ``"log10"``, as :func:`sensitivity_jacobian` does, or ``"linear"``
+    for the parameters themselves, such as an additive severity that may be
+    zero or negative. It labels the report and is the unit of ``std_tol``;
+    the algebra is the same."""
+    if coordinates not in ("log10", "linear"):
+        raise ValueError(
+            f"coordinates must be 'log10' or 'linear', got {coordinates!r}"
+        )
     jac = np.asarray(jac, dtype=float)
     _require_nonempty(jac, names)
     calibrated = sigma is not None
@@ -651,8 +714,10 @@ def report_from_jacobian(
         else:
             verdict[name] = "identifiable" if calibrated else "determined"
 
-    groups = _confounded_groups(names, confounded, columns)
-    directions, tradeoffs = _directions(columns, names, std_tol, calibrated)
+    groups = _confounded_groups(names, confounded, columns, coordinates)
+    directions, tradeoffs = _directions(
+        columns, names, std_tol, calibrated, coordinates
+    )
     sensitivity = dict(zip(names, rel.tolist()))
     freeze = dict.fromkeys(nm for nm in names if verdict[nm] == "structural")
     freeze.update(dict.fromkeys(t.parameter for t in tradeoffs))
@@ -667,7 +732,7 @@ def report_from_jacobian(
         names=names,
         verdict=verdict,
         rel_sensitivity=sensitivity,
-        std_decades=dict(zip(names, std.tolist())),
+        std=dict(zip(names, std.tolist())),
         eigenvalues=_fisher_spectrum(columns),
         correlation=corr,
         confounded=confounded,
@@ -682,11 +747,14 @@ def report_from_jacobian(
         tradeoffs=tradeoffs,
         rank=rank,
         n_measured=len(jac),
+        coordinates=coordinates,
         groups=groups,
     )
 
 
-def _confounded_groups(names, confounded, columns) -> list[ConfoundedGroup]:
+def _confounded_groups(
+    names, confounded, columns, coordinates
+) -> list[ConfoundedGroup]:
     """Connected components of the confounded pairs, each with the leading
     direction of its Fisher block: the combination the data sees."""
     import networkx as nx
@@ -709,6 +777,7 @@ def _confounded_groups(names, confounded, columns) -> list[ConfoundedGroup]:
                     nm: float(round(c, 2)) for nm, c in zip(members, lead)
                 },
                 seen=max(seen, 1),
+                coordinates=coordinates,
             )
         )
     return sorted(out, key=lambda grp: index[grp.names[0]])
@@ -976,8 +1045,9 @@ def log_summary(report: IdentifiabilityReport, logger) -> None:
     if report.tradeoffs:
         logger.info(
             "identifiability: %d change(s) of parameters no reporter sees "
-            "(decades): %s%s",
+            "(%s): %s%s",
             len(report.tradeoffs),
+            "decades" if report.coordinates == "log10" else "own units",
             "; ".join(str(t) for t in report.tradeoffs[:5]),
             "; ..." if len(report.tradeoffs) > 5 else "",
         )

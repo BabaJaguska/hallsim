@@ -151,6 +151,44 @@ class TestDirections:
         assert nothing.directions == [] and len(nothing.tradeoffs) == 2
 
 
+class TestCoordinates:
+    JAC = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, -0.5]])
+
+    def _report(self, **kw):
+        return report_from_jacobian(self.JAC, ["a", "b", "c"], sigma=0.1, **kw)
+
+    def test_a_linear_report_reads_as_sums_in_the_parameters_units(self):
+        rep = self._report(coordinates="linear")
+        text = str(rep)
+        assert "linear parameters" in text
+        assert "decades" not in text and "log10" not in text
+        assert "(dec)" not in text and "^-" not in text
+        assert "b - 0.5*c" in [str(d) for d in rep.directions]
+        assert rep.std["a"] == pytest.approx(0.1)
+        for owner in (rep, rep.directions[0]):
+            with pytest.raises(AttributeError, match="not decades"):
+                owner.std_decades
+
+    def test_only_the_labels_differ(self):
+        log, linear = self._report(), self._report(coordinates="linear")
+        assert log.std_decades == log.std == linear.std
+        assert log.verdict == linear.verdict
+        assert log.recommended_freeze == linear.recommended_freeze
+        assert "b*c^-0.5" in [str(d) for d in log.directions]
+
+    def test_a_confounded_group_is_named_in_its_coordinates(self):
+        col = np.array([1.0, 2.0, 3.0])
+        jac = np.stack([col, -col], axis=1)
+        (group,) = report_from_jacobian(
+            jac, ["a", "b"], coordinates="linear"
+        ).groups
+        assert group.combination_text in ("a - b", "-a + b")
+
+    def test_an_unknown_coordinate_is_refused(self):
+        with pytest.raises(ValueError, match="log10"):
+            self._report(coordinates="ln")
+
+
 def _problem(data, params=("rate",), weights=None):
     """Two decaying pools with a readout each; ``data`` maps a time to
     ``{readout: value}``."""

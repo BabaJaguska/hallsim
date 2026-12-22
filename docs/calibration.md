@@ -286,6 +286,12 @@ so declare it there. With no degrees of freedom left the report is
 `sigma` sets the reported uncertainties and `weights` (1/variance) weighs the
 readouts in the loss; `fit` warns when the two disagree.
 
+A Jacobian computed elsewhere goes to `report_from_jacobian(jac, names,
+sigma=...)`. It is read as derivatives with respect to log10 parameters;
+`coordinates="linear"` says they were taken with respect to the parameters
+themselves, such as handle severities, which may be zero or negative.
+Combinations then print as sums and widths are in the parameters' own units.
+
 Given `sigma`, the measured values themselves do not enter, only which
 readouts are taken and when. A problem over placeholder values therefore
 compares sampling designs before an experiment is run.
