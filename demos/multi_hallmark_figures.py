@@ -48,6 +48,21 @@ plt.rcParams.update(
     }
 )
 
+#: Suppress every figure heading. Journals require figure files carrying no
+#: title or caption in the image; ``--no-title`` writes that version.
+NO_TITLE = False
+
+
+def heading(fig, *args, **kwargs):
+    """Figure-level title, drawn unless titles are suppressed."""
+    return None if NO_TITLE else fig.suptitle(*args, **kwargs)
+
+
+def subheading(fig, *args, **kwargs):
+    """Figure-level sub-caption, drawn unless titles are suppressed."""
+    return None if NO_TITLE else fig.text(*args, **kwargs)
+
+
 ROOT = Path(__file__).resolve().parent.parent
 # The most recent timestamped calibrate run (symlink maintained by
 # multi_hallmark_calibrate.make_run_dir); figures track whatever last ran.
@@ -433,7 +448,8 @@ def fig_trajectories(args):
         ax.set_xlabel("time (days)")
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
-    fig.suptitle(
+    heading(
+        fig,
         "Multi-hallmark composite — reporter trajectories across arms "
         "(canonical day axis, rtol=1e-6)",
         fontsize=13,
@@ -514,7 +530,8 @@ def fig_reporter_levels(args):
         fontsize=9.5,
         bbox_to_anchor=(0.5, -0.005),
     )
-    fig.suptitle(
+    heading(
+        fig,
         "Reporter dynamics per condition (calibrated model)",
         fontsize=12.5,
         x=0.02,
@@ -667,7 +684,8 @@ def fig_concordance(args):
             fontsize=10,
             bbox_to_anchor=(0.5, 1.005),
         )
-        fig.suptitle(
+        heading(
+            fig,
             f"Reporter concordance — {subtitle}",
             fontsize=12.5,
             fontweight="bold",
@@ -781,7 +799,8 @@ def fig_temporal(args):
             fontsize=9.5,
             bbox_to_anchor=(0.5, -0.005),
         )
-        fig.suptitle(
+        heading(
+            fig,
             f"{subtitle} — reporter trajectories, out-of-the-box vs "
             "calibrated",
             fontsize=12.5,
@@ -1090,7 +1109,8 @@ def fig_temporal_compare(args):
         columnspacing=1.2,
         bbox_to_anchor=(0.5, 0.0),
     )
-    fig.suptitle(
+    heading(
+        fig,
         "Gene reporter trajectories in treated and untreated arms",
         fontsize=13,
         x=0.5,
@@ -1271,7 +1291,8 @@ def fig_state_arms(args):
         columnspacing=1.2,
         bbox_to_anchor=(0.5, 0.0),
     )
-    fig.suptitle(
+    heading(
+        fig,
         "Species levels of the calibrated composite in the control, "
         "DDIS and rapamycin arms",
         fontsize=13,
@@ -1474,7 +1495,8 @@ def fig_before_after(args):
         for a in row:
             a.set_xlabel("time (days)")
         row[0].legend(loc="best", fontsize=7, frameon=False)
-    fig.suptitle(
+    heading(
+        fig,
         f"Every component: SBML defaults → calibrated standalone → "
         f"in composite  ·  {tag}  (solid = control, dashed = DDIS)",
         fontsize=13,
@@ -1693,7 +1715,8 @@ def fig_training(args):
         ax.spines[["top", "right"]].set_visible(False)
         ax.margins(x=0.01)
 
-    fig.suptitle(
+    heading(
+        fig,
         "End-to-end differentiable calibration of the composite",
         fontsize=13,
         fontweight="bold",
@@ -1809,13 +1832,15 @@ def fig_proteostasis_population(args):
                 ax.set_xlabel("day")
                 ax.set_xticks(r["days"])
     axes[0, 0].legend(fontsize=8, loc="upper left")
-    fig.suptitle(
+    heading(
+        fig,
         "Proctor's reporters: one cell is quantised, the population mean "
         "tracks the mean field",
         fontsize=12,
         fontweight="bold",
     )
-    fig.text(
+    subheading(
+        fig,
         0.5,
         0.925,
         f"Proctor 2007 at reaction level on the calibrated trajectory, "
@@ -1892,7 +1917,15 @@ def main():
         help="rapamycin's hit on mTORC1 S2448 phosphorylation; the "
         "rapamycin arm's own scalar (default: the demo's declared value).",
     )
+    ap.add_argument(
+        "--no-title",
+        action="store_true",
+        help="draw no figure title or sub-caption, for a journal that "
+        "wants the heading in the legend instead of in the image.",
+    )
     args = ap.parse_args()
+    global NO_TITLE
+    NO_TITLE = args.no_title
     if args.run:
         use_run(args.run)
     todo = FIGURES.values() if args.figure == "all" else [FIGURES[args.figure]]

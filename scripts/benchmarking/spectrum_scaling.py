@@ -12,8 +12,16 @@ compared with the eigenvalues of that same projected matrix computed in
     scaled   the same solve after the similarity J_ij * w_j / w_i, with w
              the size of each state (two choices of floor for a state at 0)
 
-and, for the eigenvalue nearest zero, its condition number in both forms:
-how much an error of one part in 1e16 of the matrix moves it.
+and, for the eigenvalue nearest zero, two condition numbers. The normwise
+one, |left||right| / |left . right|, is how far an error the size of the
+whole matrix's rounding moves it, which is all a standard solve promises.
+The componentwise one, |left|.|M|.|right| / (|left . right| |eigenvalue|),
+is how far it moves when every entry is wrong by one part in 1e16 of
+itself, which is how well the entries determine it at all.  An eigenvalue
+with a small componentwise and a large normwise condition number is known
+to the model and lost by the solve; one with both large is not determined
+by a double-precision Jacobian.  The last column times the same solve in
+34 digits, the cost of not losing it.
 
     python scripts/benchmarking/spectrum_scaling.py MODEL [MODEL ...]
 
@@ -40,7 +48,6 @@ from hallsim.scheduler import Scheduler  # noqa: E402
 from hallsim.steady_state import conservation_laws  # noqa: E402
 
 mp.mp.dps = 60
-EPS = np.finfo(float).eps
 RTOL, ATOL = 1e-6, 1e-9
 FLOORS = {"size": None, "size+atol/rtol": ATOL / RTOL}
 
@@ -65,35 +72,57 @@ def projected(jac, laws, w):
 
 
 def reference(basis, scaled):
-    """Eigenvalues of ``basis.T @ scaled @ basis`` in 60 digits, and the
-    condition number of each: |left||right| / |left . right|."""
+    """Eigenvalues of ``basis.T @ scaled @ basis`` in 60 digits, with the
+    normwise and the componentwise condition number of each."""
     v = mp.matrix(basis.tolist())
     m = v.T * mp.matrix(scaled.tolist()) * v
     vals, left, right = mp.eig(m, left=True, right=True)
     n = len(vals)
-    cond = []
+    size = [[abs(m[j, k]) for k in range(n)] for j in range(n)]
+    normwise, componentwise = [], []
     for i in range(n):
         row = [left[i, j] for j in range(n)]
         col = [right[j, i] for j in range(n)]
         dot = abs(mp.fsum(a * b for a, b in zip(row, col)))
         norms = mp.norm(mp.matrix(row)) * mp.norm(mp.matrix(col))
-        cond.append(float(norms / dot) if dot else float("inf"))
-    return np.array([complex(x) for x in vals]), np.array(cond)
+        spread = mp.fsum(
+            abs(row[j]) * size[j][k] * abs(col[k])
+            for j in range(n)
+            for k in range(n)
+        )
+        lam = abs(vals[i])
+        normwise.append(float(norms / dot) if dot else float("inf"))
+        componentwise.append(
+            float(spread / (dot * lam)) if dot and lam else float("inf")
+        )
+    return (
+        np.array([complex(x) for x in vals]),
+        np.array(normwise),
+        np.array(componentwise),
+    )
+
+
+def seconds_in_34_digits(matrix):
+    """Wall time of the eigenvalues alone at quadruple precision."""
+    t0 = time.time()
+    with mp.workdps(34):
+        mp.eig(mp.matrix(matrix.tolist()), left=False, right=False)
+    return time.time() - t0
 
 
 def worst_error(matrix, ref, target, orders, rng):
     """Largest relative error of ``ref[target]`` over ``orders`` random
-    orders of the coordinates, and how many orders miscount the growing
-    modes."""
+    orders of the coordinates, and in how many of them the computed
+    eigenvalue nearest it has the other sign."""
     n = len(matrix)
-    growing = int(np.sum(ref.real > 0))
-    worst, miscounted = 0.0, 0
+    worst, wrong_sign = 0.0, 0
     for k in range(orders):
         p = np.arange(n) if k == 0 else rng.permutation(n)
         ev = np.linalg.eigvals(matrix[np.ix_(p, p)])
-        worst = max(worst, np.abs(ev - ref[target]).min() / abs(ref[target]))
-        miscounted += int(np.sum(ev.real > 0)) != growing
-    return float(worst), miscounted
+        gap = np.abs(ev - ref[target])
+        worst = max(worst, gap.min() / abs(ref[target]))
+        wrong_sign += bool(ev[gap.argmin()].real * ref[target].real < 0)
+    return float(worst), wrong_sign
 
 
 def states_of(comp, f, keys, t_end):
@@ -128,7 +157,7 @@ def measure(name, comp, t_end, orders, rng):
             continue
         ones = np.ones(len(y))
         basis, plain = projected(jac, laws, ones)
-        ref, cond = reference(basis, plain)
+        ref, cond, cond_entries = reference(basis, plain)
         live = np.abs(ref) > 1e-13 * np.abs(ref).max()
         if not live.any():
             continue
@@ -153,35 +182,23 @@ def measure(name, comp, t_end, orders, rng):
         )
         row["plain"] = dict(
             condition=float(cond[target]),
-            predicted=float(
-                EPS
-                * np.linalg.norm(m_plain, 2)
-                * cond[target]
-                / abs(ref[target])
-            ),
+            componentwise=float(cond_entries[target]),
             framework_order=float(first),
             worst=err,
-            miscounted=bad,
+            wrong_sign=bad,
         )
+        row["seconds_34_digits"] = seconds_in_34_digits(m_plain)
         for tag, floor in FLOORS.items():
             w = weights(y, floor)
             b_s, j_s = projected(jac, laws, w)
-            vals_s, cond_s = reference(b_s, j_s)
+            vals_s, cond_s, _ = reference(b_s, j_s)
             m_s = b_s.T @ j_s @ b_s
             # the similarity leaves the eigenvalues as they were, so the
             # unscaled reference is what both forms are measured against
             err_s, bad_s = worst_error(m_s, ref, target, orders, rng)
             near = int(np.abs(vals_s - ref[target]).argmin())
             row[tag] = dict(
-                condition=float(cond_s[near]),
-                predicted=float(
-                    EPS
-                    * np.linalg.norm(m_s, 2)
-                    * cond_s[near]
-                    / abs(ref[target])
-                ),
-                worst=err_s,
-                miscounted=bad_s,
+                condition=float(cond_s[near]), worst=err_s, wrong_sign=bad_s
             )
         row["seconds"] = time.time() - t0
         rows.append(row)
@@ -191,11 +208,12 @@ def measure(name, comp, t_end, orders, rng):
         print(
             f"{name} | {label} | {row['n_leaf']} | "
             f"{row['entry_decades']:.0f} | {row['rate_decades']:.1f} | "
-            f"{ref[target].real:+.3e} | {p['condition']:.1e} | "
+            f"{ref[target].real:+.3e} | {p['componentwise']:.1e} | "
+            f"{p['condition']:.1e} | "
             f"{p['framework_order']:.1e} | {p['worst']:.1e} | "
-            f"{p['miscounted']} | {z['condition']:.1e} | {z['worst']:.1e} | "
-            f"{z['miscounted']} | {s['condition']:.1e} | {s['worst']:.1e} | "
-            f"{s['miscounted']}",
+            f"{p['wrong_sign']} | {z['condition']:.1e} | {z['worst']:.1e} | "
+            f"{z['wrong_sign']} | {s['condition']:.1e} | {s['worst']:.1e} | "
+            f"{s['wrong_sign']} | {row['seconds_34_digits']:.2f}",
             flush=True,
         )
     return rows
@@ -213,10 +231,11 @@ def main():
     print(
         "model | state | leaf dim | decades spanned by Jacobian entries | "
         "decades between fastest and slowest rate | slowest eigenvalue "
-        "(real part) | PLAIN condition number | relative error in the "
-        "framework's order | worst over orders | orders miscounting growing "
-        "modes | SCALED BY SIZE condition | worst | miscounted | SCALED BY "
-        "SIZE + ATOL/RTOL condition | worst | miscounted",
+        "(real part) | componentwise condition | PLAIN normwise condition | "
+        "relative error in the framework's order | worst over orders | "
+        "orders with the wrong sign | SCALED BY SIZE condition | worst | "
+        "wrong sign | SCALED BY SIZE + ATOL/RTOL condition | worst | wrong "
+        "sign | seconds for the solve in 34 digits",
         flush=True,
     )
     rows = []

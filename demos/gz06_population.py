@@ -122,6 +122,12 @@ def main():
         "--out",
         default=str(outdir("gz06_population") / "gz06_population.png"),
     )
+    ap.add_argument(
+        "--no-title",
+        action="store_true",
+        help="draw no figure title, for a journal that wants the heading "
+        "in the legend instead of in the image.",
+    )
     a = ap.parse_args()
 
     comp, sched = build(), Scheduler()
@@ -176,11 +182,11 @@ def main():
             f"({s['rms_percell']/s['rms_pooled']:.2f}x)"
         )
 
-    _plot(conditions, stats, tg, a.out)
+    _plot(conditions, stats, tg, a.out, title=not a.no_title)
     print(f"\nsaved figure -> {a.out}")
 
 
-def _plot(conditions, stats, tg, out):
+def _plot(conditions, stats, tg, out, title=True):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -213,12 +219,13 @@ def _plot(conditions, stats, tg, out):
         if j == 1:
             ax.legend(loc="upper right", fontsize=9, frameon=False)
     axes[0].set_ylabel("p53")
-    fig.suptitle(
-        "Period spread damps the population mean",
-        fontsize=13,
-        fontweight="bold",
-        y=1.02,
-    )
+    if title:
+        fig.suptitle(
+            "Period spread damps the population mean",
+            fontsize=13,
+            fontweight="bold",
+            y=1.02,
+        )
     fig.tight_layout()
     os.makedirs(os.path.dirname(out), exist_ok=True)
     fig.savefig(out, dpi=130, bbox_inches="tight")

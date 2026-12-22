@@ -79,6 +79,21 @@ log = logging.getLogger("hallsim.demo.hybrid")
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "outputs" / "multi_hallmark_hybrid"
 
+#: Suppress every figure heading. Journals require figure files carrying no
+#: title or caption in the image; ``--no-title`` writes that version.
+NO_TITLE = False
+
+
+def heading(fig, *args, **kwargs):
+    """Figure-level title, drawn unless titles are suppressed."""
+    return None if NO_TITLE else fig.suptitle(*args, **kwargs)
+
+
+def banner(fig, *args, **kwargs):
+    """Heading drawn as figure text, omitted when titles are suppressed."""
+    return None if NO_TITLE else fig.text(*args, **kwargs)
+
+
 FIELDS = ("x", "y0", "y")
 IC = (0.0, 0.1, 0.8)  # GZ06 published initial x, y0, y
 # GZ06's deposited α_y, and the value the composite holds it at. The DDB2 swap
@@ -380,7 +395,8 @@ def time_domain_figure(block):
     axes[1, 0].set_xlabel("time (days)")
     axes[1, 1].set_xlabel("time (days)")
     axes[0, 0].legend(frameon=False, fontsize=9)
-    fig.suptitle(
+    heading(
+        fig,
         "p53 oscillator: mechanistic vs NeuralODE surrogate " "(time domain)",
         fontweight="bold",
     )
@@ -548,8 +564,10 @@ def bifurcation_figure(mech, deriv, shoot):
     for ax in (a1, a2):
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
-    fig.suptitle(
-        "A learned p53 block reproduces GZ06's bifurcations", fontweight="bold"
+    heading(
+        fig,
+        "A learned p53 block reproduces GZ06's bifurcations",
+        fontweight="bold",
     )
     fig.tight_layout()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -733,7 +751,8 @@ def ddb2_figure(results):
         ax.legend(frameon=False, fontsize=8)
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
-    fig.suptitle(
+    heading(
+        fig,
         "Hybrid composite reproduces the mechanistic DDB2 readout",
         fontweight="bold",
     )
@@ -987,7 +1006,8 @@ def combined_figure(block, flag):
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
 
-    fig.text(
+    banner(
+        fig,
         0.5,
         0.965,
         "NeuralODE surrogate reproduces GZ06's Hopf bifurcations on both "
@@ -996,7 +1016,8 @@ def combined_figure(block, flag):
         fontsize=13.5,
         fontweight="bold",
     )
-    fig.text(
+    banner(
+        fig,
         0.5,
         0.455,
         "The block keeps GZ06's bifurcation; the composite keeps its readout",
@@ -1028,7 +1049,16 @@ def main():
         "trained blocks and sweeps already on disk. combined: the single "
         "preprint figure only.",
     )
-    mode = ap.parse_args().mode
+    ap.add_argument(
+        "--no-title",
+        action="store_true",
+        help="draw no figure title or heading, for a journal that wants "
+        "the heading in the legend instead of in the image.",
+    )
+    a = ap.parse_args()
+    mode = a.mode
+    global NO_TITLE
+    NO_TITLE = a.no_title
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("hallsim").setLevel(logging.INFO)
