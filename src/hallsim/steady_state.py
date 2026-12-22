@@ -312,7 +312,7 @@ def conservation_laws(composite, y, mask=None, rcond: float = 1e-9):
             "conservation_laws needs concrete values and this call is traced "
             "(jit/grad/vmap): the moieties come from a Jacobian or a declared "
             "stoichiometry, neither of which can be read off tracers. They are "
-            "structural, so resolve them once eagerly and pass them in — "
+            "structural, so resolve them once eagerly and pass them in - "
             "`laws = conservation_laws(composite, y0)` outside the trace, then "
             "`steady_state(composite, laws=laws)` inside it. "
             "CalibrationProblem does this for you."
@@ -479,7 +479,7 @@ def _verified(laws, jac, keys, rtol: float = _VERIFY_RTOL):
             kept.append(np.asarray(law, dtype=float))
         else:
             log.warning(
-                "conservation_laws: dropping %s — L·J = %.3g, not 0, so the "
+                "conservation_laws: dropping %s - L*J = %.3g, not 0, so the "
                 "composite does not conserve it. The declared stoichiometry "
                 "disagrees with what is being integrated.",
                 {keys[i]: float(c) for i, c in enumerate(law) if c},
@@ -565,10 +565,10 @@ def steady_state(
                 max_iter,
                 (
                     "A non-finite residual means the solve diverged and no "
-                    "fixed point was approached — check the system has one "
+                    "fixed point was approached - check the system has one "
                     "(a state with a constant non-zero derivative has none)."
                     if not math.isfinite(res)
-                    else "The returned state is not a fixed point — seed "
+                    else "The returned state is not a fixed point - seed "
                     "y_guess closer (e.g. a short forward pre-solve) or "
                     "raise max_iter."
                 ),

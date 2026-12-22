@@ -451,24 +451,25 @@ def test_biomodels_search_drops_phrase_quotes(monkeypatch):
 
 
 def test_sources_are_asked_in_parallel_and_kept_in_order(monkeypatch):
-    import time
+    import threading
 
     from hallsim.search import models
     from hallsim.search.models import ModelCandidate
 
-    def slow(tag):
+    # Opens only once all three are waiting, so a serial search breaks it.
+    together = threading.Barrier(3, timeout=10)
+
+    def source(tag):
         def search(query, limit=25, **_):
-            time.sleep(0.4)
+            together.wait()
             return [ModelCandidate(tag, f"{tag}-1", tag, "sbml", "", False)]
 
         return search
 
     monkeypatch.setattr(
-        models, "SOURCES", {"a": slow("a"), "b": slow("b"), "c": slow("c")}
+        models, "SOURCES", {tag: source(tag) for tag in ("a", "b", "c")}
     )
-    started = time.perf_counter()
     hits = models.search_for_model("x", sources=["a", "b", "c"])
-    assert time.perf_counter() - started < 1.0  # not 3 x 0.4 s
     assert [h.source for h in hits] == ["a", "b", "c"]
 
 

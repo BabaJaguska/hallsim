@@ -282,7 +282,7 @@ def trigger_pathologies(events) -> list[str]:
                 found.append(
                     f"event {name!r} triggers on an equality against time; "
                     f"whether it fires depends on the integrator landing "
-                    f"exactly on that instant — use a threshold crossing"
+                    f"exactly on that instant - use a threshold crossing"
                 )
 
     for i, (name_a, rel_a) in enumerate(triggers):
@@ -297,7 +297,7 @@ def trigger_pathologies(events) -> list[str]:
                         f"events {name_a!r} and {name_b!r} have complementary "
                         f"triggers sharing their boundary ({op_a}/{op_b} on the "
                         f"same expression), so both are satisfiable at the "
-                        f"crossing and which fires is decided by round-off — "
+                        f"crossing and which fires is decided by round-off - "
                         f"a latch needs a hysteresis band"
                     )
     return found
@@ -475,11 +475,11 @@ def translate_events(
         # delay element is not itself a delay. Only a nonzero one is.
         if _delay_seconds(ev) != 0.0:
             raise UnsupportedEventFeatureError(
-                f"event {eid!r} on {model_name} has a delay — not supported"
+                f"event {eid!r} on {model_name} has a delay - not supported"
             )
         if ev.isSetPriority():
             raise UnsupportedEventFeatureError(
-                f"event {eid!r} on {model_name} has a priority — "
+                f"event {eid!r} on {model_name} has a priority - "
                 "not supported"
             )
         where = f"event {eid!r} on {model_name}"
@@ -492,7 +492,7 @@ def translate_events(
             if var not in species and var not in consts:
                 log.warning(
                     "SBML event %r on %s assigns to %r, which is neither a "
-                    "species nor a resolvable parameter — skipped.",
+                    "species nor a resolvable parameter - skipped.",
                     eid,
                     model_name,
                     var,
@@ -510,7 +510,7 @@ def translate_events(
             assigns.append((var, rhs))
         if not assigns:
             log.warning(
-                "SBML event %r on %s has no usable assignments — skipped.",
+                "SBML event %r on %s has no usable assignments - skipped.",
                 eid,
                 model_name,
             )

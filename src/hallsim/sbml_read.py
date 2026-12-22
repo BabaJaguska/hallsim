@@ -199,7 +199,7 @@ class Species:
         ]
         where = f"@{self.compartment}" if self.compartment else ""
         tail = f"  [{', '.join(marks)}]" if marks else ""
-        label = f" — {self.name}" if self.name and self.name != self.id else ""
+        label = f" - {self.name}" if self.name and self.name != self.id else ""
         # amount and concentration differ by the compartment's size, so which
         # one the file declared is part of the value.
         start = ""
@@ -250,7 +250,7 @@ class Reaction:
             n = coeff.get(species)
             prefix = "" if n is None or n == 1 else f"{n:g} "
             parts.append(f"{prefix}{species}")
-        return " + ".join(parts) or "∅"
+        return " + ".join(parts) or "nothing"
 
     def __str__(self) -> str:
         left = self._side("reactants", self.reactants)
@@ -306,7 +306,7 @@ class Event:
         return tuple(target for target, _ in self.assignments)
 
     def __str__(self) -> str:
-        label = f" — {self.name}" if self.name and self.name != self.id else ""
+        label = f" - {self.name}" if self.name and self.name != self.id else ""
         head = f"{self.id or '(unnamed)'}{label}: when {self.trigger}"
         if self.delay:
             head += f", after a delay of {self.delay}"
@@ -354,7 +354,7 @@ class Parameter:
         return self.value == 0.0
 
     def __str__(self) -> str:
-        label = f" — {self.name}" if self.name and self.name != self.id else ""
+        label = f" - {self.name}" if self.name and self.name != self.id else ""
         val = "(unset)" if self.value is None else format(self.value, "g")
         units = f" {self.units}" if self.units else ""
         marks = []
@@ -386,7 +386,7 @@ class Compartment:
     annotations: tuple[tuple[str, str, str], ...] = ()
 
     def __str__(self) -> str:
-        label = f" — {self.name}" if self.name and self.name != self.id else ""
+        label = f" - {self.name}" if self.name and self.name != self.id else ""
         size = "(unset)" if self.size is None else format(self.size, "g")
         units = f" {self.units}" if self.units else ""
         dims = (
@@ -417,7 +417,7 @@ class UnitDefinition:
     definition: str = ""
 
     def __str__(self) -> str:
-        label = f" — {self.name}" if self.name and self.name != self.id else ""
+        label = f" - {self.name}" if self.name and self.name != self.id else ""
         return f"{self.id}{label} = {self.definition or '(empty)'}"
 
 
@@ -637,7 +637,7 @@ def _reaction_notes(reaction) -> str:
     kinetic = reaction.getKineticLaw()
     law = _read_notes(kinetic) if kinetic is not None else ""
     if own and law:
-        return f"{own} — on its rate law: {law}"
+        return f"{own} - on its rate law: {law}"
     return own or law
 
 
@@ -685,7 +685,7 @@ def _render_units(libsbml, definition) -> str:
         if multiplier != 1:
             text = f"{multiplier:g} {text}"
         parts.append(text)
-    return " · ".join(parts)
+    return " * ".join(parts)
 
 
 _MODEL_UNIT_GETTERS = (

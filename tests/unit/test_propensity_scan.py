@@ -44,7 +44,9 @@ MEAN_FIELD = """<apply><times/><ci>k</ci><ci>A</ci><ci>A</ci></apply>"""
 
 def _write(tmp_path, math, rid="dimerise"):
     path = tmp_path / "m.xml"
-    path.write_text(textwrap.dedent(SBML.format(rid=rid, math=math)))
+    path.write_text(
+        textwrap.dedent(SBML.format(rid=rid, math=math)), encoding="utf-8"
+    )
     return path
 
 

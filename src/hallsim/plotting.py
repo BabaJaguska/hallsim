@@ -484,6 +484,6 @@ def save_run_results(
         payload["_metadata"] = metadata
 
     Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-    with open(save_path, "w") as f:
+    with open(save_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
     return save_path

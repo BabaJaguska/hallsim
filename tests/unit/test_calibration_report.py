@@ -66,10 +66,12 @@ class TestMakeRunDir:
         point of stamping."""
         monkeypatch.setattr("hallsim.io._ROOT", tmp_path)
         first = make_run_dir("demo_x", stamp="run_a")
-        (first / "figure.png").write_text("first output")
+        (first / "figure.png").write_text("first output", encoding="utf-8")
 
         second = make_run_dir("demo_x", stamp="run_b")
-        assert (first / "figure.png").read_text() == "first output"
+        assert (first / "figure.png").read_text(
+            encoding="utf-8"
+        ) == "first output"
         assert (
             tmp_path / "outputs" / "demo_x" / "latest"
         ).resolve() == second.resolve()
@@ -80,15 +82,15 @@ class TestMakeRunDir:
         monkeypatch.setattr("hallsim.io._ROOT", tmp_path)
         base = tmp_path / "outputs" / "demo_x"
         keep = make_run_dir("demo_x", stamp="keep_me")
-        (keep / "keep.txt").write_text("keep")
+        (keep / "keep.txt").write_text("keep", encoding="utf-8")
         (base / "latest").unlink()
         (base / "latest").mkdir()
-        (base / "latest" / "stale.txt").write_text("stale")
+        (base / "latest" / "stale.txt").write_text("stale", encoding="utf-8")
 
         run = make_run_dir("demo_x", stamp="fresh")
         assert (base / "latest").is_symlink()
         assert (base / "latest").resolve() == run.resolve()
-        assert (keep / "keep.txt").read_text() == "keep"
+        assert (keep / "keep.txt").read_text(encoding="utf-8") == "keep"
 
 
 class TestFormatTable:

@@ -171,7 +171,9 @@ def problem_for(added: list[dict]):
 
 
 def load_sets(out_dir: Path) -> dict:
-    return json.loads((out_dir / "parameter_sets.json").read_text())
+    return json.loads(
+        (out_dir / "parameter_sets.json").read_text(encoding="utf-8")
+    )
 
 
 def added_for(sets: dict, n: int) -> list[dict]:
@@ -261,7 +263,9 @@ def cmd_select(out_dir: Path) -> None:
         published=published,
         ranked=ranked,
     )
-    (out_dir / "parameter_sets.json").write_text(json.dumps(out, indent=1))
+    (out_dir / "parameter_sets.json").write_text(
+        json.dumps(out, indent=1), encoding="utf-8"
+    )
     log.info(
         "start loss %.6f, data loss %.6f; gradient over %d parameters in "
         "%.1f s with compilation; sizes %s",
@@ -306,7 +310,9 @@ def cmd_start(out_dir: Path) -> None:
             out[n]["loss_start"],
             out[n]["loss_moved"],
         )
-        (out_dir / "hallsim_start.json").write_text(json.dumps(out, indent=1))
+        (out_dir / "hallsim_start.json").write_text(
+            json.dumps(out, indent=1), encoding="utf-8"
+        )
 
 
 # ── time ─────────────────────────────────────────────────────────────────
@@ -350,7 +356,7 @@ def cmd_time(out_dir: Path, sizes: list[int]) -> None:
     note_power()
     sets = load_sets(out_dir)
     path = out_dir / "hallsim_timing.json"
-    out = json.loads(path.read_text()) if path.exists() else {}
+    out = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for n in sizes or sets["sizes"]:
         problem = problem_for(added_for(sets, n))
         start = problem.initial_params()
@@ -420,7 +426,7 @@ def cmd_time(out_dir: Path, sizes: list[int]) -> None:
             )
         row["power_end"] = note_power()
         out[str(n)] = row
-        path.write_text(json.dumps(out, indent=1))
+        path.write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
 # ── fit ──────────────────────────────────────────────────────────────────
@@ -480,7 +486,9 @@ def cmd_fit(
         start=as_floats(start),
         fitted=as_floats(best),
     )
-    (out_dir / f"{tag}.json").write_text(json.dumps(out, indent=1))
+    (out_dir / f"{tag}.json").write_text(
+        json.dumps(out, indent=1), encoding="utf-8"
+    )
     later = np.asarray(t["later_steps_s"])
     log.info(
         "n=%d %s: %d steps, fit loop %.1f s (whole call %.1f s; first step "
@@ -506,7 +514,7 @@ def cmd_at(out_dir: Path, n: int, fit_json: str) -> None:
     sets = load_sets(out_dir)
     problem = problem_for(added_for(sets, n))
     start = problem.initial_params()
-    elsewhere = json.loads(Path(fit_json).read_text())
+    elsewhere = json.loads(Path(fit_json).read_text(encoding="utf-8"))
     point = as_arrays({k: elsewhere["fitted"][k] for k in start})
     out = dict(n=n, source=fit_json, loss_there=elsewhere["loss"])
     everything = list(problem.composite.continuous_processes())
@@ -531,7 +539,7 @@ def cmd_at(out_dir: Path, n: int, fit_json: str) -> None:
             out[tag]["loss_start"],
         )
     (out_dir / f"hallsim_at_vivarium_fit_n{n}.json").write_text(
-        json.dumps(out, indent=1)
+        json.dumps(out, indent=1), encoding="utf-8"
     )
 
 

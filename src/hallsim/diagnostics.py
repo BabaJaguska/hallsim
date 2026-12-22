@@ -174,14 +174,14 @@ class NumericalReport:
             out.append(
                 f"tolerance-sensitive ({self.tol_rel_diff:.3g} peak-relative "
                 f"between rtol {self.rtol_loose:.0e} and "
-                f"{self.rtol_tight:.0e}) — integrate at rtol <= "
+                f"{self.rtol_tight:.0e}) - integrate at rtol <= "
                 f"{self.rtol_required:.0e}; on a limit cycle this is usually "
                 f"phase drift rather than an unstable trajectory"
             )
         if self.negative:
             out.append(
                 "a state that started non-negative went materially negative "
-                "— a domain violation if it is a concentration"
+                "- a domain violation if it is a concentration"
             )
         if self.vanishing:
             out.append("every state decayed to zero")
@@ -189,25 +189,25 @@ class NumericalReport:
             out.append(
                 "assigned quantity undefined (non-finite) on part of the run: "
                 + ", ".join(self.undefined_assigned)
-                + " — a 0/0 at t = 0 is the usual cause; the integrated "
+                + " - a 0/0 at t = 0 is the usual cause; the integrated "
                 "states are judged without it"
             )
         if self.growing:
             out.append(
                 "still growing at the horizon, past 1000x its initial scale; "
                 "an independent integrator reaches the same peak, so this is "
-                "growth over the screened span rather than divergence — "
+                "growth over the screened span rather than divergence - "
                 "screen over the model's own span before reading more into it"
             )
         if self.tunes is False:
-            out.append("non-finite gradient — not calibratable as configured")
+            out.append("non-finite gradient - not calibratable as configured")
         if self.terminal:
             out.append(
                 "nothing in this composite reads "
                 + ", ".join(self.terminal)
                 + ", and they outgrow every state it does read, so their "
                 "growth is by construction and is not counted as divergence "
-                "— wire a reader before treating one as an output"
+                "- wire a reader before treating one as an output"
             )
         return tuple(out)
 
@@ -833,7 +833,7 @@ def numerical_check(
         unscreened = sorted(set(procs) - set(t_end))
         if unscreened:
             log.warning(
-                "screen: no window given for %s — not screened.", unscreened
+                "screen: no window given for %s - not screened.", unscreened
             )
         windows = {name: float(w) for name, w in t_end.items()}
     else:
@@ -996,7 +996,7 @@ def _check_member(
         if suspect:
             detail += (
                 f"; an independent integrator keeps it bounded (max|y|={native[0]:.3g})"
-                " — framework issue, not the model"
+                " - framework issue, not the model"
             )
         return NumericalReport(
             name=name,
@@ -1097,7 +1097,7 @@ def _check_member(
                 v.detail = _and(
                     v.detail,
                     f"an independent integrator reaches the same peak "
-                    f"(max|y|={native[0]:.3g}) — growth over the screened "
+                    f"(max|y|={native[0]:.3g}) - growth over the screened "
                     "span, not divergence",
                 )
             else:
@@ -1105,7 +1105,7 @@ def _check_member(
                 v.detail = _and(
                     v.detail,
                     f"an independent integrator keeps it bounded "
-                    f"(max|y|={native[0]:.3g}) — framework issue, not the "
+                    f"(max|y|={native[0]:.3g}) - framework issue, not the "
                     "model",
                 )
 
@@ -1205,7 +1205,7 @@ def _rest_verdict(comp, t_end: float, n_save: int, exclude=None):
             " (a time-dependent term is live at t=0, so this includes the "
             "stimulus)"
             if driven
-            else " — the initial condition is not a rest state"
+            else " - the initial condition is not a rest state"
         ),
     )
 
@@ -1303,9 +1303,9 @@ class CouplingRecommendation:
         for s in sorted(shown, key=lambda x: (x.ok, x.state), reverse=True):
             lines.append(f"  {s.state:<24}{s.verdict:<22}{s.reason}")
         if self.suitable:
-            lines.append(f"  → couple from: {', '.join(self.suitable)}")
+            lines.append(f"  -> couple from: {', '.join(self.suitable)}")
         for note in self.notes:
-            lines.append(f"  ⚠ {note}")
+            lines.append(f"  ! {note}")
         return "\n".join(lines)
 
 
@@ -1344,25 +1344,25 @@ def coupling_source_verdict(proc, state: str) -> CouplingSource:
 
     if frozen:
         verdict, reason = DEAD_SINK, (
-            "produced, consumed by nothing, read by no rate law — frozen at "
+            "produced, consumed by nothing, read by no rate law - frozen at "
             "its initial value; coupling from it feeds a constant"
         )
     elif p and not c:
         verdict, reason = UNBOUNDED_ACCUMULATOR, (
-            "produced but never consumed — grows without bound under "
+            "produced but never consumed - grows without bound under "
             "sustained input; an additive edge from it diverges"
         )
     elif c and not p:
         verdict, reason = DEPLETING_RESERVOIR, (
-            "consumed but never replenished — only declines toward zero; "
+            "consumed but never replenished - only declines toward zero; "
             "exports a monotone drain, not a signal"
         )
     elif p and c:
         verdict, reason = SUITABLE, (
-            "produced and consumed — bounded, actively turned over"
+            "produced and consumed - bounded, actively turned over"
         )
     else:
-        verdict, reason = STATIC, "neither produced nor consumed — no dynamics"
+        verdict, reason = STATIC, "neither produced nor consumed - no dynamics"
     return CouplingSource(
         state=state,
         verdict=verdict,
@@ -1409,9 +1409,9 @@ def recommend_coupling_source(
         ratio = canonical_time_seconds / native
         if ratio > 100.0:
             notes.append(
-                f"native forcing clock ({native:g}s) is {ratio:.0f}× finer "
+                f"native forcing clock ({native:g}s) is {ratio:.0f}x finer "
                 f"than the composite clock ({canonical_time_seconds:g}s); a "
-                "built-in input pulse is unresolved on the shared axis — this "
+                "built-in input pulse is unresolved on the shared axis - this "
                 "constituent needs a sustained external driver to activate"
             )
     return CouplingRecommendation(
@@ -1456,7 +1456,7 @@ class SensitivityReport:
         else:
             verdict = "live"
         return (
-            f"{self.reporter:>10} ← {self.control:<24}: {verdict:<26} "
+            f"{self.reporter:>10} <- {self.control:<24}: {verdict:<26} "
             f"d/dctrl={self.sensitivity:+.3g}  value={self.value:.3g}  "
             f"rel={self.rel_sensitivity:.3g}"
             + (f"  [{self.detail}]" if self.detail else "")

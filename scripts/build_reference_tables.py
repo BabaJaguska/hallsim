@@ -37,7 +37,7 @@ def _get(url: str, timeout: int = 180) -> bytes:
 def _write_tsv(path: Path, header: str, rows: list[tuple]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     body = [header] + ["\t".join(map(str, r)) for r in rows]
-    path.write_text("\n".join(body) + "\n")
+    path.write_text("\n".join(body) + "\n", encoding="utf-8")
     print(f"  wrote {path.relative_to(REPO)} ({len(rows)} rows)")
 
 
@@ -127,7 +127,7 @@ def build_chebi_skeletons(local: Path | None = None) -> None:
     )
     blob = local.read_bytes() if local else _get(url, timeout=900)
     rows: dict[str, str] = {}
-    with gzip.open(io.BytesIO(blob), "rt", newline="") as fh:
+    with gzip.open(io.BytesIO(blob), "rt", newline="", encoding="utf-8") as fh:
         for rec in csv.DictReader(fh, delimiter="\t", quotechar='"'):
             if (rec.get("default_structure") or "").lower() != "true":
                 continue
@@ -138,7 +138,9 @@ def build_chebi_skeletons(local: Path | None = None) -> None:
                 rows[cid] = block
     dest = _ONT / "chebi_skeleton.tsv.gz"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(dest, "wt", newline="", compresslevel=9) as out:
+    with gzip.open(
+        dest, "wt", newline="", compresslevel=9, encoding="utf-8"
+    ) as out:
         w = csv.writer(out, delimiter="\t", lineterminator="\n")
         w.writerow(["chebi_id", "skeleton"])
         for cid in sorted(rows, key=int):
@@ -167,7 +169,8 @@ def build_collectri() -> None:
         "- Columns: source (TF), target (gene), weight (+1 activation / "
         "-1 repression), resources\n\n"
         "Citation: Müller-Dott et al., Nucleic Acids Research 2023 "
-        "(CollecTRI); Türei et al. 2016/2021 (OmniPath).\n"
+        "(CollecTRI); Türei et al. 2016/2021 (OmniPath).\n",
+        encoding="utf-8",
     )
     print(f"  wrote data/collectri/collectri_human.tsv ({len(slim)} edges)")
 

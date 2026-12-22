@@ -317,7 +317,7 @@ def test_a_seed_keeps_only_reusable_artefacts_when_asked(monkeypatch):
 def test_composability_reports_on_two_local_models(tmp_path):
     ode = "par k=1\nA'=k*(1-A)\nB'=A-B\ndone\n"
     for name in ("first", "second"):
-        (tmp_path / f"{name}.ode").write_text(ode)
+        (tmp_path / f"{name}.ode").write_text(ode, encoding="utf-8")
     paths = [str(tmp_path / f"{name}.ode") for name in ("first", "second")]
     runner = CliRunner()
     result = runner.invoke(simulate, ["composability", *paths])

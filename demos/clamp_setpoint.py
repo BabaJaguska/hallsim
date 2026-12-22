@@ -238,7 +238,7 @@ def run_demo(argv=(), **overrides):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = dict(DEFAULTS)
     if argv:
-        with open(argv[0]) as f:
+        with open(argv[0], encoding="utf-8") as f:
             cfg.update(json.load(f))
     cfg.update(overrides)
     runs, sweep_k, residuals, flux, placed = run(cfg)

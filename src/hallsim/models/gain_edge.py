@@ -31,7 +31,7 @@ class GainEdge(Process):
 
     timescale: float | None = eqx.field(static=True, default=None)
 
-    offset: float = calibratable(0.0, description="value at source→0.")
+    offset: float = calibratable(0.0, description="value at source->0.")
     gain: float = calibratable(1.0, description="slope in target per source.")
 
     mode: str = eqx.field(static=True, default="level")

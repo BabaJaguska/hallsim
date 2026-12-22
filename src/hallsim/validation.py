@@ -371,7 +371,7 @@ class SemanticChecker:
                                     f"{k1.value} ({ont1}), "
                                     f"{e2.proc_name}.{e2.port_name} is a "
                                     f"{k2.value} ({ont2}). No cross-walk "
-                                    f"relates these — one of them names the "
+                                    f"relates these - one of them names the "
                                     f"mechanism where the path holds the "
                                     f"entity.",
                                 )
@@ -386,7 +386,7 @@ class SemanticChecker:
                                     f"{e1.proc_name}.{e1.port_name} has "
                                     f"{ont1}, "
                                     f"{e2.proc_name}.{e2.port_name} has "
-                                    f"{ont2} — no shared ID namespace, cannot "
+                                    f"{ont2} - no shared ID namespace, cannot "
                                     f"verify same entity.",
                                 )
                             )
@@ -1120,12 +1120,12 @@ class ComposabilityReport:
         if self.matches:
             lines += [
                 f"Composability: {len(self.matches)} shared identifier(s).",
-                f"  {'identifier':<28}  source  →  target",
+                f"  {'identifier':<28}  source  ->  target",
             ]
             for m in sorted(self.matches, key=lambda x: (x.path_a, x.path_b)):
                 lines.append(
                     f"  {m.namespace + ':' + m.identifier:<28}  "
-                    f"{m.path_a!r:<32} →  {m.path_b!r}"
+                    f"{m.path_a!r:<32} ->  {m.path_b!r}"
                 )
                 if m.conflict and m.conflict[0] == ROLE_CONFLICT:
                     _, role_a, role_b = m.conflict
@@ -1157,7 +1157,7 @@ class ComposabilityReport:
             lines.append("")
             lines.append("Suggested rewire:")
             for k, v in self.suggested_rewire.items():
-                lines.append(f"  {k!r:<32} →  {v!r}")
+                lines.append(f"  {k!r:<32} ->  {v!r}")
         if self.related:
             lines.append("")
             lines.append(

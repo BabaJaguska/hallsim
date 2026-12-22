@@ -200,7 +200,7 @@ def test_write_report_produces_every_file(tmp_path):
         ),
     ]
     (tmp_path / "rows.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in rows) + "\n"
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
     )
     deps = [
         {
@@ -214,7 +214,7 @@ def test_write_report_produces_every_file(tmp_path):
         for i, r in enumerate(rows)
     ]
     (tmp_path / "deposits.jsonl").write_text(
-        "\n".join(json.dumps(d) for d in deps) + "\n"
+        "\n".join(json.dumps(d) for d in deps) + "\n", encoding="utf-8"
     )
     out = census.write_report(tmp_path, dest=tmp_path / "results")
     for name in (
@@ -226,19 +226,23 @@ def test_write_report_produces_every_file(tmp_path):
         "writeup.md",
     ):
         assert (tmp_path / name).exists(), name
-    summary = json.loads((tmp_path / "summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "summary.json").read_text(encoding="utf-8")
+    )
     assert dict(summary["funnel"])["listed"] == 6
     assert dict(summary["funnel"])["kinetic"] == 5
     assert summary["pass"] == 2
     assert summary["branches"]["curated"]["pass"] == 1
     assert summary["branches"]["uncurated"]["n"] == 2
-    text = out.writeup.read_text()
+    text = out.writeup.read_text(encoding="utf-8")
     assert "1 of 4 curated" in text and "1 of 2 uncurated" in text
     # No invocation log, so no listing to check coverage against.
     assert out.published is None and "listing" in out.skipped
     assert not (tmp_path / "results").exists()
     assert "framework-defect" in text
-    assert "BIOMD0000000004" in (tmp_path / "failures.md").read_text()
+    assert "BIOMD0000000004" in (tmp_path / "failures.md").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_every_row_says_what_screened_it():
@@ -254,14 +258,15 @@ def test_every_row_says_what_screened_it():
 def _run_dir(tmp_path, rows):
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "rows.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in rows) + "\n"
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
     )
     (tmp_path / "deposits.jsonl").write_text(
         "\n".join(
             json.dumps({"accession": r["accession"], "name": "m"})
             for r in rows
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     return tmp_path
 
@@ -275,10 +280,12 @@ def test_summary_is_headed_by_provenance(tmp_path):
     del rows[1]["hallsim_commit"]
     run = _run_dir(tmp_path, rows)
     (run / "invocations.jsonl").write_text(
-        json.dumps({"t_end": 7.0, "listing": {"fetched": "2026-09-20"}}) + "\n"
+        json.dumps({"t_end": 7.0, "listing": {"fetched": "2026-09-20"}})
+        + "\n",
+        encoding="utf-8",
     )
     census.write_report(run, dest=tmp_path / "results")
-    summary = json.loads((run / "summary.json").read_text())
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
     assert list(summary)[0] == "provenance"
     prov = summary["provenance"]
     assert prov["rows"] == 2 and prov["unstamped_rows"] == 1
@@ -291,7 +298,7 @@ def test_summary_is_headed_by_provenance(tmp_path):
         {"t_end": 7.0, "listing": {"fetched": "2026-09-20"}}
     ]
     assert "jax" in prov["reported_under"]
-    header = (run / "census.csv").read_text().splitlines()[0]
+    header = (run / "census.csv").read_text(encoding="utf-8").splitlines()[0]
     assert header.endswith(
         "seconds,t_end,screened_at,hallsim_version,hallsim_commit"
     )
@@ -299,7 +306,8 @@ def test_summary_is_headed_by_provenance(tmp_path):
 
 def _whole(run, n):
     (run / "invocations.jsonl").write_text(
-        json.dumps({"t_end": 10.0, "listing": {"n_sbml": n}}) + "\n"
+        json.dumps({"t_end": 10.0, "listing": {"n_sbml": n}}) + "\n",
+        encoding="utf-8",
     )
     return run
 
@@ -340,7 +348,10 @@ def test_a_whole_census_refreshes_the_tracked_table(tmp_path):
             "to": "clock/cheap-fix",
         }
     ]
-    assert json.loads((dest / "summary.json").read_text())["pass"] == 1
+    assert (
+        json.loads((dest / "summary.json").read_text(encoding="utf-8"))["pass"]
+        == 1
+    )
 
 
 def test_a_partial_or_unstamped_run_leaves_the_tracked_table_alone(
@@ -369,13 +380,17 @@ def test_a_non_sbml_deposit_is_wrong_formalism_not_a_broken_file(tmp_path):
         _row(accession="BIOMD0000001066", kind="unreadable"), 0.0
     )
     assert row["salvage"] == "deposit-defect"
-    (tmp_path / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    (tmp_path / "rows.jsonl").write_text(
+        json.dumps(row) + "\n", encoding="utf-8"
+    )
     dep = {
         "accession": "BIOMD0000001066",
         "name": "onnx",
         "format": "Open Neural Network Exchange",
     }
-    (tmp_path / "deposits.jsonl").write_text(json.dumps(dep) + "\n")
+    (tmp_path / "deposits.jsonl").write_text(
+        json.dumps(dep) + "\n", encoding="utf-8"
+    )
     df = census.load_rows(tmp_path)
     assert df.loc[0, "stage"] == "kinetic"
     assert df.loc[0, "salvage"] == "wrong-formalism"

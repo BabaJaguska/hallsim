@@ -329,7 +329,7 @@ def full_text(pmcid: str, *, timeout: float = 60.0) -> str:
         raise ValueError(f"not a PMC id: {pmcid!r}")
     path = cache_dir("europepmc") / pmcid / "fulltext.xml"
     if path.exists():
-        return path.read_text(errors="replace")
+        return path.read_text(errors="replace", encoding="utf-8")
     try:
         with urllib.request.urlopen(
             f"{EUROPEPMC}/{pmcid}/fullTextXML", timeout=timeout
@@ -339,7 +339,7 @@ def full_text(pmcid: str, *, timeout: float = 60.0) -> str:
         log.info("europepmc %s: no full text (%s)", pmcid, exc)
         return ""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return text
 
 

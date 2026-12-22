@@ -40,7 +40,7 @@ STEPS_H = (12.0, 6.0, 4.0, 2.0, 1.0, 0.5)
 REPEATS = 3
 PER_WINDOW = int(sys.argv[2]) if len(sys.argv) > 2 else None
 
-summary = json.load(open(RUN))
+summary = json.load(open(RUN, encoding="utf-8"))
 fitted = {
     f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
     for name, p in summary["params"].items()
@@ -171,7 +171,7 @@ record(
     "Unsplit (end of session)", "", run(SPAN[1], groups={"all": everything})
 )
 
-with open(sys.argv[1], "w", newline="") as fh:
+with open(sys.argv[1], "w", newline="", encoding="utf-8") as fh:
     writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)

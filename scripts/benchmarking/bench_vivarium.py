@@ -72,7 +72,7 @@ SPECS: dict[str, "Spec"] = {}
 # ── the hallsim side ─────────────────────────────────────────────────────
 def calibrated_composite(overrides: dict | None = None) -> Composite:
     """The demo composite under etoposide at the fitted parameters."""
-    summary = json.load(open(FIT))
+    summary = json.load(open(FIT, encoding="utf-8"))
     fitted = {
         f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
         for name, p in summary["params"].items()
@@ -800,7 +800,7 @@ def cmd_compare(args):
     if args.csv:
         import csv
 
-        with open(args.csv, "w", newline="") as fh:
+        with open(args.csv, "w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=COLUMNS)
             writer.writeheader()
             writer.writerows(rows)
@@ -812,7 +812,11 @@ def cmd_gradient(args):
     import traceback
 
     key = "gz06.parameters.alpha_y"
-    base = float(json.load(open(FIT))["fitted_params"]["mdm2_degradation"])
+    base = float(
+        json.load(open(FIT, encoding="utf-8"))["fitted_params"][
+            "mdm2_degradation"
+        ]
+    )
     lo, hi = int(round(WINDOW[0] / UNIT)), int(round(WINDOW[1] / UNIT))
     comp = calibrated_composite()
     sched = Scheduler()

@@ -241,7 +241,7 @@ def download_biomodel_files(
             log.warning("%s: could not fetch %r (%s)", accession, name, exc)
             continue
         if not body:
-            log.warning("%s: %r came back empty — skipped", accession, name)
+            log.warning("%s: %r came back empty - skipped", accession, name)
             continue
         target.write_bytes(body)
         written.append(target)
@@ -1044,7 +1044,7 @@ def download_modeldb_models(model_id, timeout: float = 120.0) -> list:
         out.append(target)
     if not out:
         raise LookupError(
-            f"modeldb {model_id}: no .ode or .cps in the deposit — the entry "
+            f"modeldb {model_id}: no .ode or .cps in the deposit - the entry "
             f"is NEURON, MATLAB or another format with no reader here"
         )
     return sorted(out)
@@ -1105,7 +1105,7 @@ def download_jws_model(slug: str) -> Path:
         body = fh.read()
     if b"<sbml" not in body[:4000]:
         raise ValueError(
-            f"JWS model {slug!r} did not return SBML — check the slug at "
+            f"JWS model {slug!r} did not return SBML - check the slug at "
             f"https://jjj.bio.vu.nl/models/{slug}/"
         )
     atomic_write(path, body)

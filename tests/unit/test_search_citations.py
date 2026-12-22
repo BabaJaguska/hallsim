@@ -331,7 +331,7 @@ def test_harvested_files_exclude_the_cached_full_text(monkeypatch, tmp_path):
     paper = tmp_path / "PMC1"
     paper.mkdir()
     for name in (".harvested", "fulltext.xml", "PMC1__model.cps"):
-        (paper / name).write_text("")
+        (paper / name).write_text("", encoding="utf-8")
     found = literature.supplementary_model_files("PMC1")
     assert [p.name for p in found] == ["PMC1__model.cps"]
 

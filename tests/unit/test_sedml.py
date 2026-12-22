@@ -67,14 +67,20 @@ def test_a_malformed_end_time_is_not_a_horizon():
 
 
 def test_a_file_and_a_directory_both_resolve(tmp_path):
-    (tmp_path / "a.sedml").write_text(_doc(_course("sim", "777")))
+    (tmp_path / "a.sedml").write_text(
+        _doc(_course("sim", "777")), encoding="utf-8"
+    )
     assert authored_horizon(tmp_path / "a.sedml") == 777.0
     assert authored_horizon(tmp_path) == 777.0
 
 
 def test_a_directory_takes_the_longest_across_files(tmp_path):
-    (tmp_path / "a.sedml").write_text(_doc(_course("one", "10000")))
-    (tmp_path / "b.sedml").write_text(_doc(_course("two", "30")))
+    (tmp_path / "a.sedml").write_text(
+        _doc(_course("one", "10000")), encoding="utf-8"
+    )
+    (tmp_path / "b.sedml").write_text(
+        _doc(_course("two", "30")), encoding="utf-8"
+    )
     assert authored_horizon(tmp_path) == 10000.0
 
 
@@ -87,7 +93,9 @@ class TestScreenHorizon:
     """What the screen runs over when the caller names no window."""
 
     def test_an_authored_horizon_is_preferred_over_the_default(self, tmp_path):
-        (tmp_path / "m.sedml").write_text(_doc(_course("sim", "144000")))
+        (tmp_path / "m.sedml").write_text(
+            _doc(_course("sim", "144000")), encoding="utf-8"
+        )
         assert screen_horizon(tmp_path) == 144000.0
 
     def test_a_deposit_stating_nothing_falls_back(self, tmp_path):
@@ -96,6 +104,8 @@ class TestScreenHorizon:
     def test_the_stub_falls_back_rather_than_asserting_its_ten(self, tmp_path):
         """Both give 10, and they must not be confused: one is the model's
         claim and the other is ours."""
-        (tmp_path / "m.sedml").write_text(_doc(_course("auto_x", "10")))
+        (tmp_path / "m.sedml").write_text(
+            _doc(_course("auto_x", "10")), encoding="utf-8"
+        )
         assert authored_horizon(tmp_path) is None
         assert screen_horizon(tmp_path) == DEFAULT_TRIAGE_T_END

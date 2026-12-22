@@ -46,7 +46,7 @@ class BistableLatch(Process):
 
     k_trigger: float = calibratable(
         1.0,
-        description="trigger→latch induction gain (kicks the state past threshold).",
+        description="trigger->latch induction gain (kicks the state past threshold).",
     )
     # Plain defaults, so __check_init__ traces them: static would bake each
     # value into the solve and hide it from jax.grad.
@@ -60,7 +60,7 @@ class BistableLatch(Process):
 
     k_output: float = calibratable(
         1.0,
-        description="latch→target source gain; fit against the target reporter.",
+        description="latch->target source gain; fit against the target reporter.",
     )
 
     latch_default: float = eqx.field(static=True, default=0.0)

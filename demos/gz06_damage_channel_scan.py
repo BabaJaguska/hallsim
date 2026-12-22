@@ -134,7 +134,7 @@ def report(result: dict) -> None:
         )
 
     if not hopfs:
-        print("  VERDICT: unusable — no Hopf to switch on")
+        print("  VERDICT: unusable - no Hopf to switch on")
         return
     h = hopfs[0]
     pub_side_osc = growth_rate(channel, pub) > 0

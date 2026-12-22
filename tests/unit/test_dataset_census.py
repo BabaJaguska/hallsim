@@ -257,10 +257,10 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
         ),
     ]
     (run / "rows.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in rows)
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
     )
     (run / "config.json").write_text(
-        json.dumps({"routes": ["geo", "ebi"], "n_models": 2})
+        json.dumps({"routes": ["geo", "ebi"], "n_models": 2}), encoding="utf-8"
     )
     (run / "papers.jsonl").write_text(
         json.dumps(
@@ -281,17 +281,18 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
                 "biomodels": ["BIOMD1"],
             }
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     report = dc.write_report(run)
-    text = report.read_text()
+    text = report.read_text(encoding="utf-8")
     assert (
         "## Funnel" in text
         and "route: geo" in text
         and "modality: imaging" in text
     )
     assert "The models' own papers" in text and ".xlsx 1" in text
-    summary = json.loads((run / "summary.json").read_text())
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
     assert summary["funnel"] == [
         ["listed", 3],
         ["contrast", 2],
@@ -300,7 +301,7 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
         ["loadable", 2],
     ]
     assert summary["arms"]["two"] == 1 and summary["timed_unperturbed"] == 1
-    pairs = (run / "pairs.csv").read_text().splitlines()
+    pairs = (run / "pairs.csv").read_text(encoding="utf-8").splitlines()
     assert len(pairs) == 2 and "MTBLS1" in pairs[1] and "BIOMD1" in pairs[1]
     assert (run / "funnel.png").exists()
     # Every matched row here has a reader, so there is no gap to draw.
@@ -310,7 +311,7 @@ def test_the_report_reproduces_from_the_rows(tmp_path):
     ]
     assert summary["reader_gap"] == []
     assert not (run / "reader_gap.png").exists()
-    failures = (run / "failures.csv").read_text()
+    failures = (run / "failures.csv").read_text(encoding="utf-8")
     assert "S-BIAD1" in failures and "GSE1" not in failures
 
 
@@ -326,7 +327,7 @@ def test_rows_screen_again_from_their_raw_part(tmp_path):
     )
     row = dc.gate_dataset(cand, _models(), route="ebi")
     assert dc.candidate_of(row) == cand
-    (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    (run / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     # a model set without the metabolite: the same row no longer matches
     other = [
         dc.ModelIds(
@@ -334,12 +335,15 @@ def test_rows_screen_again_from_their_raw_part(tmp_path):
         )
     ]
     assert dc.regate(run, other) == 1
-    again = json.loads((run / "rows.jsonl").read_text())
+    again = json.loads((run / "rows.jsonl").read_text(encoding="utf-8"))
     assert again["stage"] == "matched" and again["perturbations"] == [
         "Rapamycin"
     ]
     assert dc.regate(run, _models()) == 1
-    assert json.loads((run / "rows.jsonl").read_text())["stage"] == "pass"
+    assert (
+        json.loads((run / "rows.jsonl").read_text(encoding="utf-8"))["stage"]
+        == "pass"
+    )
 
 
 def test_a_panel_is_nameable_even_though_it_is_not_a_proteome():
@@ -397,7 +401,8 @@ def test_an_arrayexpress_mirror_collapses_onto_its_geo_original(tmp_path):
         route="geo",
     )
     (run / "rows.jsonl").write_text(
-        json.dumps(mirror) + "\n" + json.dumps(original) + "\n"
+        json.dumps(mirror) + "\n" + json.dumps(original) + "\n",
+        encoding="utf-8",
     )
     df = dc.load_rows(run)
     assert len(df) == 1
@@ -703,9 +708,9 @@ def test_a_mirror_survives_a_regate(tmp_path):
     )
     assert row["mirrors"] == "E-GEOD-12647"
     assert dc.candidate_of(row).mirrors == "E-GEOD-12647"
-    (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    (run / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     assert dc.regate(run, _models()) == 1
-    again = json.loads((run / "rows.jsonl").read_text())
+    again = json.loads((run / "rows.jsonl").read_text(encoding="utf-8"))
     assert again["mirrors"] == "E-GEOD-12647"
     assert original_of("osdr", "OSD-115", "E-GEOD-12647") == (
         "geo",
@@ -811,7 +816,7 @@ def test_a_regate_can_settle_an_unchecked_loader(tmp_path, monkeypatch):
         route="ebi",
     )
     assert row["loader"] == "unchecked"
-    (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    (run / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
 
     calls = []
 
@@ -821,7 +826,7 @@ def test_a_regate_can_settle_an_unchecked_loader(tmp_path, monkeypatch):
 
     monkeypatch.setattr(dc, "study_files", fake)
     assert dc.regate(run, _models(), with_files=True) == 1
-    again = json.loads((run / "rows.jsonl").read_text())
+    again = json.loads((run / "rows.jsonl").read_text(encoding="utf-8"))
     assert again["loader"] == "mztab" and again["stage"] == "pass"
     assert again["raw"]["files"] == ["results.mzTab", "run.raw"]
     # Fetched once: the second pass finds the list already in the row.
@@ -884,14 +889,16 @@ def test_file_lists_are_fetched_only_where_a_loader_waits_on_them(
     (run / "rows.jsonl").write_text(
         "".join(
             json.dumps(r) + "\n" for r in (waiting, untimed, mirror, original)
-        )
+        ),
+        encoding="utf-8",
     )
     dc.regate(run, _models(), with_files=True)
     assert asked == ["PXD1"]
     # Without it, the mirror is the only copy there is, and is fetched.
     asked.clear()
     (run / "rows.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in (untimed, mirror))
+        "".join(json.dumps(r) + "\n" for r in (untimed, mirror)),
+        encoding="utf-8",
     )
     dc.regate(run, _models(), with_files=True)
     assert asked == ["E-GEOD-5"]
@@ -922,14 +929,14 @@ def test_a_row_screened_under_an_older_loader_rule_is_still_fetched(
     # The older rule took the ``RPKM`` token for a counts file and passed
     # the row; the stored stage and loader are that rule's, not today's.
     row["stage"], row["loader"] = "pass", "counts-file"
-    (run / "rows.jsonl").write_text(json.dumps(row) + "\n")
+    (run / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
 
     def fake(cand, *, timeout=60.0):
         return ("GSE9_gene_counts.txt.gz", "GSE9_RAW.tar")
 
     monkeypatch.setattr(dc, "study_files", fake)
     dc.regate(run, _models(), with_files=True)
-    again = json.loads((run / "rows.jsonl").read_text())
+    again = json.loads((run / "rows.jsonl").read_text(encoding="utf-8"))
     assert again["loader"] == "counts-file" and again["stage"] == "pass"
 
 
@@ -997,7 +1004,7 @@ def test_the_report_keeps_the_row_of_a_deposit_that_saw_the_most(tmp_path):
         and rows[1]["contrast_kind"] == "dynamics"
     )
     (tmp_path / "rows.jsonl").write_text(
-        "".join(json.dumps(r) + "\n" for r in rows)
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
     )
     df = dc.load_rows(tmp_path)
     assert len(df) == 1
@@ -1062,7 +1069,7 @@ def test_a_geo_copy_of_an_encode_experiment_collapses_onto_it(tmp_path):
     assert dc.candidate_of(encode).copies == ("GSE80859",)
     # Listed after its copy, so it is the rule and not the order that wins.
     (run / "rows.jsonl").write_text(
-        json.dumps(geo) + "\n" + json.dumps(encode) + "\n"
+        json.dumps(geo) + "\n" + json.dumps(encode) + "\n", encoding="utf-8"
     )
     df = dc.load_rows(run)
     assert list(df["accession"]) == ["ENCSR134JRE"]
@@ -1093,7 +1100,9 @@ def test_the_encode_route_streams_each_experiment_once(tmp_path, monkeypatch):
     )
     rows = [
         json.loads(line)
-        for line in (run / "rows.jsonl").read_text().splitlines()
+        for line in (run / "rows.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert [(r["route"], r["accession"]) for r in rows] == [
         ("encode", "ENCSR134JRE")

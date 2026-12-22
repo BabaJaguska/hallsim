@@ -639,10 +639,13 @@ def test_a_wide_table_is_one_unperturbed_arm():
 
 
 def test_the_richest_table_states_the_design(tmp_path):
-    (tmp_path / "meta.csv").write_text("sample,group\ns1,a\ns2,b\n")
+    (tmp_path / "meta.csv").write_text(
+        "sample,group\ns1,a\ns2,b\n", encoding="utf-8"
+    )
     (tmp_path / "course.tsv").write_text(
         "time_min\tarm\tv\n0\tctrl\t1\n10\tctrl\t2\n30\tctrl\t3\n"
-        "0\tdrug\t1\n10\tdrug\t4\n30\tdrug\t9\n"
+        "0\tdrug\t1\n10\tdrug\t4\n30\tdrug\t9\n",
+        encoding="utf-8",
     )
     d = datasets.table_design(sorted(tmp_path.iterdir()))
     assert d.arms == ("ctrl", "drug") and d.time_unit == "min"

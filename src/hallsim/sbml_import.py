@@ -1394,7 +1394,7 @@ def _native_clock(xml_path, name, supplied=None, sbml_model=None):
         log.warning(
             "%s: SBML declares no time unit; assuming native_time_seconds=1.0 "
             "(seconds). If this model's rate laws are in minutes/hours/days its "
-            "clock is now a GUESS — reconciling it onto a shared canonical axis "
+            "clock is now a GUESS - reconciling it onto a shared canonical axis "
             "will be silently 60x/3600x/86400x wrong. Set the source SBML's "
             "timeUnits, or pass process_from_sbml(native_time_seconds=...) if "
             "you know the true value. Check `proc.native_time_source` before "

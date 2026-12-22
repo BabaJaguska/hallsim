@@ -107,7 +107,7 @@ def authored_horizon(source) -> float | None:
     horizons = [
         h
         for h in (
-            horizon_in(p.read_text(errors="replace"))
+            horizon_in(p.read_text(errors="replace", encoding="utf-8"))
             for p in candidates
             if p.is_file()
         )

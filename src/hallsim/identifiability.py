@@ -19,6 +19,15 @@ For each fitted parameter it reports one of:
 * **identifiable** — determined by the data, with a finite log-space
   uncertainty (reported in decades).
 
+An infinite uncertainty is a statement about the measurements alone, in the
+linear approximation at this parameter point. A clamp or a prior can still
+hold such a parameter; that information does not come from the data.
+
+Uncertainties need a noise scale: declared through ``sigma``, or estimated
+from the fit's residuals when they leave degrees of freedom to do it. With
+neither, the report is *uncalibrated*: it says which parameters the data
+determine and gives no uncertainty for them (verdict **determined**).
+
 The recommended action is to fix the non-identifiable
 parameters at their literature values and refit only the identifiable set.
 
@@ -32,10 +41,107 @@ the eigendecomposition needs float64 to resolve the sloppy tail.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+
+#: A singular direction is seen when its singular value exceeds this fraction
+#: of the largest: the cut on how weakly a combination may move the readouts.
+_SEEN_RCOND = 1e-8
+#: A parameter is undetermined when its squared projection onto the unseen
+#: directions exceeds this (a norm of about 1e-6). It absorbs rounding in the
+#: orthonormal basis and is no judgement of biological identifiability.
+_UNSEEN_PROJECTION_TOL = 1e-12
+
+
+def _measured(problem):
+    """``(keys, mask, data, weight)`` over the fit arms, in the row order of
+    :func:`sensitivity_jacobian`. ``mask`` marks, among every readout and
+    timepoint, the entries the loss reads; the other three hold only those:
+    the readout key, the value and the relative precision of each."""
+    keys, data, weight = [], [], []
+    for arm in problem.fit_arms:
+        d, w = (np.asarray(x, dtype=float) for x in problem.observed(arm))
+        names = np.array([r.key for r in problem.readouts], dtype=object)
+        shape = (-1,) + (1,) * (d.ndim - 1)
+        keys.append(np.broadcast_to(names.reshape(shape), d.shape).ravel())
+        data.append(d.ravel())
+        weight.append(np.broadcast_to(w, d.shape).ravel())
+    keys, data, weight = map(np.concatenate, (keys, data, weight))
+    mask = np.isfinite(data) & (weight > 0)
+    return keys[mask], mask, data[mask], weight[mask]
+
+
+def _whiten(jac: np.ndarray, problem, sigma) -> np.ndarray:
+    """``jac`` with each row in units of its measurement's noise. ``sigma``
+    is as in :func:`identifiability_report`; ``None`` applies the problem's
+    relative weights alone."""
+    if sigma is None or np.ndim(sigma) == 0 and not isinstance(sigma, Mapping):
+        scale = 1.0 if sigma is None else float(sigma)
+        if not (np.isfinite(scale) and scale > 0):
+            raise ValueError(f"sigma must be positive and finite, got {sigma}")
+        weight = _measured(problem)[3]
+        return jac * np.sqrt(weight)[:, None] / scale
+    if isinstance(sigma, Mapping):
+        keys = _measured(problem)[0]
+        missing = sorted(set(keys) - set(sigma))
+        if missing:
+            raise KeyError(f"sigma gives no noise scale for {missing}")
+        sd = np.array([float(sigma[k]) for k in keys])
+        if not np.all(np.isfinite(sd) & (sd > 0)):
+            raise ValueError("every sigma must be positive and finite")
+        return jac / sd[:, None]
+    cov = np.asarray(sigma, dtype=float)
+    if cov.shape != (len(jac), len(jac)):
+        raise ValueError(
+            f"a measurement covariance must be {len(jac)} x {len(jac)}, one "
+            f"row per measured value, got shape {cov.shape}"
+        )
+    if not np.allclose(cov, cov.T):
+        raise ValueError("a measurement covariance must be symmetric")
+    return np.linalg.solve(np.linalg.cholesky(cov), jac)
+
+
+def loss_weighs_like(problem, sigma) -> bool:
+    """Whether the problem's loss weighs its measurements as ``sigma`` says
+    they deserve, up to one common factor. Raises where ``sigma`` does not
+    fit the measurements."""
+    weight = _measured(problem)[3]
+    if np.ndim(sigma) == 0:
+        rows = _whiten(np.ones((len(weight), 1)), problem, sigma)[:, 0]
+        precision = rows**2
+    else:
+        rows = _whiten(np.eye(len(weight)), problem, sigma)
+        full = rows.T @ rows
+        precision = np.diag(full)
+        if not np.allclose(full, np.diag(precision), atol=1e-6 * full.max()):
+            return False
+    ratio = precision / weight
+    return bool(np.allclose(ratio, ratio[0]))
+
+
+def _sigma_text(sigma) -> str:
+    if isinstance(sigma, Mapping):
+        each = ", ".join(f"{k} {v:.3g}" for k, v in sigma.items())
+        return f"σ per readout: {each}"
+    if np.ndim(sigma):
+        return "σ from a measurement covariance"
+    return f"σ = {sigma:.3g} in reporter units"
+
+
+def _require_nonempty(jac: np.ndarray, names: list[str]) -> None:
+    if jac.ndim != 2 or jac.shape[1] != len(names):
+        raise ValueError(
+            f"the Jacobian must be (measurements, {len(names)}), got shape "
+            f"{jac.shape}"
+        )
+    if 0 in jac.shape:
+        raise ValueError(
+            f"identifiability needs at least one measurement and one "
+            f"parameter, got {jac.shape[0]} and {jac.shape[1]}"
+        )
 
 
 def _prediction_fn(problem, base_params: dict, names: list[str]):
@@ -60,8 +166,9 @@ def sensitivity_jacobian(problem, params: dict | None = None):
     """Jacobian ``∂(reporter predictions)/∂(log10 params)`` at ``params``
     (default: the problem's initial params), plus the parameter-name order.
 
-    Shape ``(n_residuals, n_params)`` where ``n_residuals`` = Σ over fit arms
-    of ``n_reporter × n_timepoint``. Forward-mode (``jacfwd``): parameters are
+    Shape ``(n_measured, n_params)``: one row per value the loss reads, over
+    fit arms, then readouts, then timepoints. A readout absent at a timepoint
+    has no row. Forward-mode (``jacfwd``): parameters are
     few, residuals many."""
     params = dict(params if params is not None else problem.initial_params())
     names = list(problem.scalar_fittables)
@@ -74,12 +181,16 @@ def sensitivity_jacobian(problem, params: dict | None = None):
     # badly), so jacfwd reuses them instead of re-deriving.
     fn(theta0)
     jac = jax.jacfwd(fn)(theta0)
-    return np.asarray(jac, dtype=float), names
+    return np.asarray(jac, dtype=float)[_measured(problem)[1]], names
 
 
-def residual_scale(problem, params: dict, n_fitted: int | None = None):
+def residual_scale(
+    problem, params: dict, rank: int | None = None
+) -> float | None:
     """The size of a miss, in the reporters' own units, estimated from the
-    fit's own leftovers: ``sqrt(SSR / (n_residuals - n_fitted))``.
+    fit's own leftovers: ``sqrt(SSR / (n_measured - rank))``, or ``None``
+    when they leave no degrees of freedom or are exactly zero, and so carry
+    no estimate of the noise.
 
     The Fisher information is ``JᵀJ / σ²``, so every uncertainty it yields
     scales with this number and a report that omits it has silently asserted
@@ -91,24 +202,35 @@ def residual_scale(problem, params: dict, n_fitted: int | None = None):
     measures the model's own error, which is the honest scale to judge a
     parameter against.
 
-    ``n_fitted`` defaults to the number of fitted references.
+    Residuals are weighted by the problem's ``weights``, so with those set
+    the result multiplies the noise they declare. One number for every
+    readout is meaningful only when they share a unit or are weighted.
+
+    ``rank`` is how many parameter combinations the fit spent on the data. It
+    defaults to the rank of the sensitivity Jacobian at ``params``; pass 0
+    for a point that was not fitted to this data.
     """
-    if n_fitted is None:
-        n_fitted = len(problem.scalar_fittables)
-    res = []
-    for arm in problem.fit_arms:
-        times = sorted(problem.data[arm])
-        sim = np.asarray(
-            problem.predicted(params, arm, jnp.asarray(times, dtype=float))
-        )
-        for i, rep in enumerate(problem.readouts):
-            for j, t in enumerate(times):
-                res.append(
-                    float(sim[i, j]) - float(problem.data[arm][t][rep.key])
+    _, mask, data, weight = _measured(problem)
+    if rank is None:
+        jac, _ = sensitivity_jacobian(problem, params)
+        rank = _covariance(jac * np.sqrt(weight)[:, None])[2]
+    dof = data.size - int(rank)
+    if dof <= 0:
+        return None
+    sim = np.concatenate(
+        [
+            np.asarray(
+                problem.predicted(
+                    params,
+                    arm,
+                    jnp.asarray(sorted(problem.data[arm]), dtype=float),
                 )
-    res = np.asarray(res, dtype=float)
-    dof = max(res.size - int(n_fitted), 1)
-    return float(np.sqrt(float(res @ res) / dof))
+            ).ravel()
+            for arm in problem.fit_arms
+        ]
+    )
+    ssr = float(np.sum(weight * (sim[mask] - data) ** 2))
+    return float(np.sqrt(ssr / dof)) if ssr > 0 else None
 
 
 @dataclasses.dataclass
@@ -128,15 +250,101 @@ class ConfoundedGroup:
 
     @property
     def combination_text(self) -> str:
-        parts = []
-        for name, c in self.combination.items():
-            if abs(c - 1.0) < 0.05:
-                parts.append(name)
-            elif abs(c + 1.0) < 0.05:
-                parts.append(f"{name}^-1")
-            else:
-                parts.append(f"{name}^{c:.2g}")
-        return "·".join(parts)
+        return _product_text(self.combination)
+
+
+def _product_text(combination: dict[str, float], cut: float = 0.0) -> str:
+    """``a·b^-1`` for ``{a: 1, b: -1}``. Exponents below ``cut`` are counted
+    rather than written."""
+    parts = []
+    for name, c in combination.items():
+        if abs(c) < cut:
+            continue
+        if abs(c - 1.0) < 0.05:
+            parts.append(name)
+        elif abs(c + 1.0) < 0.05:
+            parts.append(f"{name}^-1")
+        else:
+            parts.append(f"{name}^{c:.2g}")
+    small = len(combination) - len(parts)
+    return "*".join(parts) + (f" (+{small} minor)" if small else "")
+
+
+@dataclasses.dataclass
+class Direction:
+    """A parameter combination the data see: an eigenvector of the Fisher
+    information, independent of the others.
+
+    ``combination`` is ``{name: exponent}`` of the product it stands for,
+    largest first and scaled to 1. ``std_decades`` is the 1σ of that
+    product's log10, ``nan`` on an uncalibrated report; ``weak`` says it
+    exceeds the report's tolerance."""
+
+    combination: dict[str, float]
+    std_decades: float
+    weak: bool
+
+    def __str__(self) -> str:
+        return _product_text(self.combination, cut=0.1)
+
+
+@dataclasses.dataclass
+class Tradeoff:
+    """A change of parameters no measurement sees, to first order.
+
+    Moving ``parameter`` by one decade while the others move by the decades
+    in ``offset`` leaves every reporter where it was. An empty ``offset``
+    means ``parameter`` moves no reporter by itself. The tradeoffs of a
+    report together span everything the data leave open, so fixing each
+    one's ``parameter`` leaves a set the data determine."""
+
+    parameter: str
+    offset: dict[str, float]
+
+    def __str__(self) -> str:
+        if not self.offset:
+            return f"{self.parameter} alone"
+        by = ", ".join(f"{n} {c:+.2g}" for n, c in self.offset.items())
+        return f"{self.parameter} +1 offset by {by}"
+
+
+def _directions(
+    columns: np.ndarray, names: list[str], std_tol: float, calibrated: bool
+) -> tuple[list[Direction], list[Tradeoff]]:
+    """Every combination the scaled sensitivity ``columns`` see, best
+    determined first, and a basis for the rest. The parameters are split by
+    pivoted QR into as many independent ones as there are seen directions,
+    most sensitive first, and the remainder, each written in terms of them."""
+    from scipy.linalg import qr
+
+    sv, vt = _seen_directions(columns)
+
+    def by_size(values, index):
+        order = np.argsort(-np.abs(values), kind="stable")
+        return {
+            names[index[i]]: float(values[i])
+            for i in order
+            if abs(values[i]) > 1e-6
+        }
+
+    seen = []
+    for s, v in zip(sv, vt):
+        lead = v[np.argmax(np.abs(v))]
+        std = 1.0 / (s * abs(lead)) if calibrated else float("nan")
+        seen.append(
+            Direction(
+                by_size(v / lead, range(len(v))), std, bool(std > std_tol)
+            )
+        )
+    if len(sv) == 0:
+        return seen, [Tradeoff(n, {}) for n in names]
+    pivots = qr(sv[:, None] * vt, mode="r", pivoting=True)[1]
+    base, free = pivots[: len(sv)], np.sort(pivots[len(sv) :])
+    offsets = -np.linalg.solve(vt[:, base], vt[:, free])
+    return seen, [
+        Tradeoff(names[p], by_size(offsets[:, j], base))
+        for j, p in enumerate(free)
+    ]
 
 
 @dataclasses.dataclass
@@ -145,12 +353,17 @@ class IdentifiabilityReport:
 
     ``fisher_diag`` is ``diag(JᵀJ)`` per parameter — the log10-space precision
     the data carries about it, and the scale a prior must reach to do anything.
+
+    ``sigma`` is ``None`` on an uncalibrated report: no noise scale was
+    declared or could be estimated, so ``std_decades`` is ``nan`` for a
+    parameter the data determine and ``fisher_diag`` is empty. The spectrum
+    is then in the reporters' units, where only its spread means anything.
     """
 
     names: list[str]
     verdict: dict[
         str, str
-    ]  # name -> "identifiable" | "practical" | "structural"
+    ]  # name -> "identifiable" | "determined" | "practical" | "structural"
     rel_sensitivity: dict[str, float]  # column norm, normalized to the max
     std_decades: dict[str, float]  # 1σ log10 uncertainty (inf if unbounded)
     eigenvalues: np.ndarray  # Fisher spectrum, ascending
@@ -158,43 +371,77 @@ class IdentifiabilityReport:
     confounded: list[tuple[str, str, float]]  # (a, b, corr) with |corr|≥tol
     recommended_freeze: list[str]
     fisher_diag: dict[str, float] = dataclasses.field(default_factory=dict)
-    sigma: float = 1.0  # residual scale the uncertainties are in
+    #: noise the uncertainties are in: one scale, one per readout key, or a
+    #: measurement covariance; None when uncalibrated
+    sigma: float | Mapping | np.ndarray | None = 1.0
+    #: every combination the data see, best determined first
+    directions: list[Direction] = dataclasses.field(default_factory=list)
+    #: a basis for the combinations they do not
+    tradeoffs: list[Tradeoff] = dataclasses.field(default_factory=list)
+    rank: int = 0  # independent parameter combinations the data see
+    n_measured: int = 0
     groups: list[ConfoundedGroup] = dataclasses.field(default_factory=list)
     #: name -> the clamp bound its value sits on. There the bound holds the
     #: value, and the verdict says only how hard the data pull at that point.
     on_bound: dict[str, float] = dataclasses.field(default_factory=dict)
 
     @property
+    def calibrated(self) -> bool:
+        """Whether the uncertainties rest on a noise scale."""
+        return self.sigma is not None
+
+    @property
     def condition_number(self) -> float:
-        """Fisher spectrum spread. Above ~1e16 the flat directions are below
-        float64's noise floor and the problem is singular in practice."""
-        return float(self.eigenvalues[-1] / max(self.eigenvalues[0], 1e-300))
+        """Fisher spectrum spread, infinite when some combination of the
+        parameters moves no reporter."""
+        if self.eigenvalues[0] <= 0:
+            return float("inf")
+        return float(self.eigenvalues[-1] / self.eigenvalues[0])
 
     def __str__(self) -> str:
-        order = {"structural": 0, "practical": 1, "identifiable": 2}
+        order = {
+            "structural": 0,
+            "practical": 1,
+            "determined": 2,
+            "identifiable": 3,
+        }
         rows = sorted(self.names, key=lambda n: (order[self.verdict[n]], n))
         w = max(len(n) for n in self.names)
         lines = [
-            "Identifiability (Fisher information JᵀJ/σ², log10-param "
-            f"space, σ = {self.sigma:.3g} in reporter units)",
+            (
+                "Identifiability (Fisher information J^T J/σ^2, log10-param "
+                f"space, {_sigma_text(self.sigma)})"
+                if self.calibrated
+                else "Identifiability, UNCALIBRATED (rank of the "
+                "sensitivities, log10-param space): no noise scale was "
+                "given and the residuals leave none to estimate, so no "
+                "uncertainty is reported. Pass sigma= to fit or "
+                "identifiability_report for one."
+            ),
+            f"{self.n_measured} measurement(s) constrain {self.rank} of "
+            f"{len(self.names)} parameter combination(s)",
             f"{'parameter':<{w}}  {'verdict':<12}{'rel.sens':>10}"
             f"{'σ (dec)':>10}",
             "-" * (w + 34),
         ]
         for n in rows:
             s = self.std_decades[n]
-            s_str = "  ∞  " if not np.isfinite(s) else f"{s:.2f}"
+            s_str = "-" if np.isnan(s) else "  inf  "
+            if np.isfinite(s):
+                s_str = f"{s:.2f}"
             lines.append(
                 f"{n:<{w}}  {self.verdict[n]:<12}"
                 f"{self.rel_sensitivity[n]:>10.2e}{s_str:>10}"
                 + ("  on its bound" if n in self.on_bound else "")
             )
-        cond = self.eigenvalues[-1] / max(self.eigenvalues[0], 1e-300)
+        cond = self.condition_number
+        spread = f"{cond:.1e}" if np.isfinite(cond) else "infinite"
         lines.append("")
         lines.append(
-            f"Fisher spectrum: λ ∈ [{self.eigenvalues[0]:.2e}, "
-            f"{self.eigenvalues[-1]:.2e}], condition number {cond:.1e}"
+            f"Fisher spectrum: λ in [{self.eigenvalues[0]:.2e}, "
+            f"{self.eigenvalues[-1]:.2e}], condition number {spread}"
         )
+        lines.extend(self._direction_lines())
         for g in self.groups:
             unseen = len(g.names) - g.seen
             lines.append(
@@ -235,6 +482,11 @@ class IdentifiabilityReport:
                 f"No structural/confounded params; {len(practical)} weakly "
                 "constrained (prior-dominated): " + ", ".join(practical)
             )
+        elif not self.calibrated:
+            lines.append(
+                "The data determine every fitted parameter locally; how "
+                "tightly is not known without a noise scale."
+            )
         elif self.on_bound:
             lines.append(
                 "The fitted parameters away from a bound are locally "
@@ -243,6 +495,30 @@ class IdentifiabilityReport:
         else:
             lines.append("All fitted parameters are locally identifiable.")
         return "\n".join(lines)
+
+    def _direction_lines(self, most: int = 12) -> list[str]:
+        """The seen combinations and the tradeoffs, ``most`` of each."""
+        lines = ["", "Combinations the data see (σ in decades):"]
+        for d in self.directions[:most]:
+            s = "-" if np.isnan(d.std_decades) else f"{d.std_decades:.2f}"
+            lines.append(f"{s:>8}  {d}" + ("  [weak]" if d.weak else ""))
+        if len(self.directions) > most:
+            lines.append(
+                f"          ... {len(self.directions) - most} more in "
+                "report.directions"
+            )
+        if self.tradeoffs:
+            lines.append(
+                "Changes the data do not see (decades, near this point):"
+            )
+            lines.extend(f"          {t}" for t in self.tradeoffs[:most])
+            if len(self.tradeoffs) > most:
+                lines.append(
+                    f"          ... {len(self.tradeoffs) - most} more in "
+                    "report.tradeoffs"
+                )
+        lines.append("")
+        return lines
 
 
 def values_on_a_bound(
@@ -269,7 +545,7 @@ def identifiability_report(
     struct_tol: float = 1e-6,
     corr_tol: float = 0.95,
     std_tol: float = 1.0,
-    sigma: float | None = None,
+    sigma: float | Mapping | np.ndarray | None = None,
 ) -> IdentifiabilityReport:
     """Fisher-information identifiability of ``problem`` at ``params``.
 
@@ -277,30 +553,45 @@ def identifiability_report(
     sensitivity (Jacobian column norm / the largest column norm) is below
     ``struct_tol`` — it moves no reporter. Otherwise it is **practical**-non-
     identifiable when its 1σ log-space uncertainty exceeds ``std_tol`` decades
-    (from the Fisher-information covariance ``pinv(JᵀJ)``) or it is confounded
+    (from the covariance over the directions the data see) or it is confounded
     with another parameter at ``|correlation| ≥ corr_tol``. Everything else is
     **identifiable**.
 
-    ``recommended_freeze`` lists the structural parameters plus, for each
-    confounded pair, the less-sensitive member — the set to fix before
-    refitting (the Dalle Pezze 2014 reduction step).
+    ``recommended_freeze`` lists the structural parameters, the one each
+    tradeoff turns on, and all but the most sensitive member of any group
+    still confounded — the set to fix before refitting (the Dalle Pezze 2014
+    reduction step). ``directions`` and ``tradeoffs`` list every combination
+    the data see and a basis for those they do not.
 
-    ``sigma`` is the size of a miss in the reporters' units; every
-    uncertainty here scales with it. It defaults to
-    :func:`residual_scale`, measured from this fit's own leftovers, so a
-    verdict never rests on an undeclared assumption about the data."""
+    ``sigma`` is the measurement noise, which every uncertainty scales with:
+
+    * ``{readout key: standard deviation}``, each in its readout's own unit.
+      Readouts in different units (glucose, insulin) need this, a covariance
+      or ``weights`` on the problem;
+    * a covariance matrix over the measured values, in the row order of
+      :func:`sensitivity_jacobian`, for errors that are correlated;
+    * one number for every readout. It multiplies the noise the problem's
+      ``weights`` declare, so with weights of 1/variance, ``sigma=1`` takes
+      them at face value. The first two forms replace the weights.
+
+    Unset, it is :func:`residual_scale`, measured from this fit's own
+    leftovers. When those leave no degrees of freedom the report is
+    uncalibrated and carries no uncertainties."""
     params = dict(params if params is not None else problem.initial_params())
     jac, names = sensitivity_jacobian(problem, params)
+    _require_nonempty(jac, names)
     if sigma is None:
-        sigma = residual_scale(problem, params, n_fitted=len(names))
+        rank = _covariance(_whiten(jac, problem, None))[2]
+        sigma = residual_scale(problem, params, rank=rank)
     report = report_from_jacobian(
-        jac,
+        _whiten(jac, problem, sigma),
         names,
         struct_tol=struct_tol,
         corr_tol=corr_tol,
         std_tol=std_tol,
-        sigma=sigma,
+        sigma=None if sigma is None else 1.0,
     )
+    report.sigma = sigma
     report.on_bound = values_on_a_bound(problem, params, names)
     return report
 
@@ -312,40 +603,41 @@ def report_from_jacobian(
     struct_tol: float = 1e-6,
     corr_tol: float = 0.95,
     std_tol: float = 1.0,
-    sigma: float = 1.0,
+    sigma: float | None = 1.0,
 ) -> IdentifiabilityReport:
     """Identifiability verdicts from a sensitivity Jacobian ``∂preds/∂θ``
     (shape ``(n_residuals, n_params)``) and its parameter names — the pure
     linear-algebra core of :func:`identifiability_report`, separated so it can
-    be exercised on a synthetic Jacobian without a model solve."""
+    be exercised on a synthetic Jacobian without a model solve. ``sigma`` is
+    the noise of every row, ``None`` for an uncalibrated report. An empty
+    Jacobian raises."""
     jac = np.asarray(jac, dtype=float)
-    n = len(names)
+    _require_nonempty(jac, names)
+    calibrated = sigma is not None
+    scale = float(sigma) if calibrated else 1.0
     col = np.linalg.norm(jac, axis=0)
     rel = col / max(col.max(), 1e-300)
+    columns = jac / scale
 
-    fim = (jac.T @ jac) / float(sigma) ** 2
-    eigval = np.linalg.eigvalsh(fim)
     # Uncertainty over the directions the data see; a parameter loading on
-    # a direction they do not has no finite uncertainty. (A pseudo-inverse
-    # of the normal matrix reports zero there, which reads as "tight".)
-    cov, undetermined = _covariance(jac / float(sigma))
-    std = np.sqrt(np.clip(np.diag(cov), 0.0, None))
-    std = np.where((rel < struct_tol) | undetermined, np.inf, std)
-    # Correlation from the pseudo-inverse, which keeps a collinear pair's
-    # ±1 where the seen-direction covariance would leave it undefined.
-    cov_p = np.linalg.pinv(fim, rcond=1e-12)
-    sd_p = np.sqrt(np.clip(np.diag(cov_p), 0.0, None))
-    denom = np.outer(sd_p, sd_p)
+    # a direction they do not has no finite uncertainty.
+    cov, undetermined, rank = _covariance(columns)
+    sd = np.sqrt(np.clip(np.diag(cov), 0.0, None))
+    std = np.where(
+        (rel < struct_tol) | undetermined, np.inf, sd if calibrated else np.nan
+    )
+    # Within the seen directions a collinear pair correlates at ±1 even
+    # though neither member has a finite uncertainty.
+    denom = np.outer(sd, sd)
     with np.errstate(invalid="ignore", divide="ignore"):
-        corr = np.where(denom > 0, cov_p / denom, 0.0)
+        corr = np.where(denom > 0, cov / denom, 0.0)
     np.fill_diagonal(corr, 1.0)
 
-    confounded: list[tuple[str, str, float]] = []
-    for i in range(n):
-        for j in range(i + 1, n):
-            if rel[i] >= struct_tol and rel[j] >= struct_tol:
-                if abs(corr[i, j]) >= corr_tol:
-                    confounded.append((names[i], names[j], float(corr[i, j])))
+    moves = rel >= struct_tol
+    pairs = np.triu(np.abs(corr) >= corr_tol, k=1) & np.outer(moves, moves)
+    confounded = [
+        (names[i], names[j], float(corr[i, j])) for i, j in np.argwhere(pairs)
+    ]
 
     confounded_names = {a for a, _, _ in confounded} | {
         b for _, b, _ in confounded
@@ -357,31 +649,44 @@ def report_from_jacobian(
         elif std[i] > std_tol or name in confounded_names:
             verdict[name] = "practical"
         else:
-            verdict[name] = "identifiable"
+            verdict[name] = "identifiable" if calibrated else "determined"
 
-    groups = _confounded_groups(names, confounded, fim, rel)
-    freeze = [nm for nm in names if verdict[nm] == "structural"]
+    groups = _confounded_groups(names, confounded, columns)
+    directions, tradeoffs = _directions(columns, names, std_tol, calibrated)
+    sensitivity = dict(zip(names, rel.tolist()))
+    freeze = dict.fromkeys(nm for nm in names if verdict[nm] == "structural")
+    freeze.update(dict.fromkeys(t.parameter for t in tradeoffs))
     for g in groups:
         # Keep the most sensitive member; the rest are the same information.
-        keep = max(g.names, key=lambda nm: rel[names.index(nm)])
-        freeze.extend(nm for nm in g.names if nm != keep and nm not in freeze)
+        left = [nm for nm in g.names if nm not in freeze]
+        if left:
+            keep = max(left, key=sensitivity.get)
+            freeze.update(dict.fromkeys(nm for nm in left if nm != keep))
 
     return IdentifiabilityReport(
         names=names,
         verdict=verdict,
-        rel_sensitivity={names[i]: float(rel[i]) for i in range(n)},
-        std_decades={names[i]: float(std[i]) for i in range(n)},
-        eigenvalues=eigval,
+        rel_sensitivity=sensitivity,
+        std_decades=dict(zip(names, std.tolist())),
+        eigenvalues=_fisher_spectrum(columns),
         correlation=corr,
         confounded=confounded,
-        recommended_freeze=freeze,
-        fisher_diag={names[i]: float(fim[i, i]) for i in range(n)},
-        sigma=float(sigma),
+        recommended_freeze=list(freeze),
+        fisher_diag=(
+            dict(zip(names, np.sum(columns**2, axis=0).tolist()))
+            if calibrated
+            else {}
+        ),
+        sigma=scale if calibrated else None,
+        directions=directions,
+        tradeoffs=tradeoffs,
+        rank=rank,
+        n_measured=len(jac),
         groups=groups,
     )
 
 
-def _confounded_groups(names, confounded, fim, rel) -> list[ConfoundedGroup]:
+def _confounded_groups(names, confounded, columns) -> list[ConfoundedGroup]:
     """Connected components of the confounded pairs, each with the leading
     direction of its Fisher block: the combination the data sees."""
     import networkx as nx
@@ -389,13 +694,13 @@ def _confounded_groups(names, confounded, fim, rel) -> list[ConfoundedGroup]:
     g = nx.Graph()
     g.add_edges_from((a, b) for a, b, _ in confounded)
     out = []
+    index = {nm: i for i, nm in enumerate(names)}
     for component in nx.connected_components(g):
-        members = [nm for nm in names if nm in component]
-        idx = [names.index(nm) for nm in members]
-        block = np.asarray(fim)[np.ix_(idx, idx)]
-        eigval, eigvec = np.linalg.eigh(block)
-        seen = int(np.sum(eigval > 1e-8 * max(eigval[-1], 1e-300)))
-        lead = eigvec[:, -1]
+        members = sorted(component, key=index.get)
+        idx = [index[nm] for nm in members]
+        _, sv, vt = np.linalg.svd(columns[:, idx], full_matrices=False)
+        seen = int(np.sum(sv > 1e-4 * sv[0]))
+        lead = vt[0]
         lead = lead / lead[np.argmax(np.abs(lead))]
         out.append(
             ConfoundedGroup(
@@ -406,7 +711,7 @@ def _confounded_groups(names, confounded, fim, rel) -> list[ConfoundedGroup]:
                 seen=max(seen, 1),
             )
         )
-    return sorted(out, key=lambda grp: names.index(grp.names[0]))
+    return sorted(out, key=lambda grp: index[grp.names[0]])
 
 
 @dataclasses.dataclass
@@ -426,41 +731,56 @@ class FitSetChoice:
     drop: dict[str, str]
     std_decades: dict[str, float]
     rel_sensitivity: dict[str, float]
-    sigma: float
+    sigma: float | Mapping | np.ndarray
 
     def __str__(self) -> str:
         w = max((len(n) for n in list(self.keep) + list(self.drop)), default=1)
         lines = [
             f"Fit set: {len(self.keep)} of {len(self.keep) + len(self.drop)} "
-            f"candidates (σ = {self.sigma:.3g} in reporter units)",
+            f"candidates ({_sigma_text(self.sigma)})",
             f"{'parameter':<{w}}  {'σ (dec)':>9}  reason",
             "-" * (w + 30),
         ]
         for n in self.keep:
             lines.append(f"{n:<{w}}  {self.std_decades[n]:>9.2f}  keep")
         for n, why in self.drop.items():
-            lines.append(f"{n:<{w}}  {'—':>9}  drop: {why}")
+            lines.append(f"{n:<{w}}  {'-':>9}  drop: {why}")
         return "\n".join(lines)
 
 
-def _covariance(columns: np.ndarray, rcond: float = 1e-8):
-    """``(cov, undetermined)`` from scaled sensitivity columns: the
-    parameter covariance over the directions the data see, and which
-    parameters load on a direction they do not (singular value below
-    ``rcond`` of the largest). Those have no finite variance; a
-    pseudo-inverse of the normal matrix would report zero for them, which
-    is the opposite of the truth."""
-    u, sv, vt = np.linalg.svd(columns, full_matrices=False)
-    seen = sv > rcond * sv.max()
-    v = vt.T
-    cov = (v[:, seen] / sv[seen] ** 2) @ v[:, seen].T
-    unseen = v[:, ~seen]
-    undetermined = (
-        np.any(np.abs(unseen) > 1e-8, axis=1)
-        if unseen.shape[1]
-        else np.zeros(columns.shape[1], dtype=bool)
-    )
-    return cov, undetermined
+def _seen_directions(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Singular values and unit directions (rows) of the parameter
+    combinations the scaled sensitivity ``columns`` see."""
+    _, sv, vt = np.linalg.svd(columns, full_matrices=False)
+    keep = sv > _SEEN_RCOND * sv.max()
+    return sv[keep], vt[keep]
+
+
+def _fisher_spectrum(columns: np.ndarray) -> np.ndarray:
+    """Eigenvalues of ``columnsᵀ·columns``, ascending, one per parameter. A
+    direction no measurement reaches, or one at the rounding error of the
+    decomposition, is exactly 0."""
+    sv = np.linalg.svd(columns, compute_uv=False)
+    sv[sv <= max(columns.shape) * np.finfo(float).eps * sv.max()] = 0.0
+    out = np.zeros(columns.shape[1])
+    out[len(out) - len(sv) :] = sv[::-1] ** 2
+    return out
+
+
+def _covariance(columns: np.ndarray):
+    """``(cov, undetermined, rank)`` from scaled, non-empty sensitivity
+    columns: the parameter covariance over the directions the data see,
+    which parameters do not lie wholly within those directions, and how many
+    directions there are. An undetermined parameter has no finite variance.
+
+    A parameter's squared loadings over all directions sum to 1, so what the
+    seen ones leave over is its unseen share. That needs no basis for the
+    unseen directions, which a thin SVD omits when parameters outnumber
+    measurements."""
+    sv, vt = _seen_directions(columns)
+    cov = (vt.T / sv**2) @ vt
+    undetermined = 1.0 - np.sum(vt**2, axis=0) > _UNSEEN_PROJECTION_TOL
+    return cov, undetermined, len(sv)
 
 
 def choose_fit_set(
@@ -470,7 +790,7 @@ def choose_fit_set(
     struct_tol: float = 1e-6,
     corr_tol: float = 0.95,
     std_tol: float = 1.0,
-    sigma: float | None = None,
+    sigma: float | Mapping | np.ndarray | None = None,
     must_keep: tuple = (),
 ) -> FitSetChoice:
     """The largest subset of the candidate pool the data can fit together.
@@ -485,16 +805,28 @@ def choose_fit_set(
 
     The pool is the problem's own fitted references, so a wider screen is a
     problem built with the wider pool (``build_problem(parameters=...)``).
-    ``sigma`` defaults to :func:`residual_scale`. ``must_keep`` names
+    ``sigma`` is as in :func:`identifiability_report`, except that the choice
+    rests on uncertainties, so it raises when the noise is neither given nor
+    estimable from the residuals. ``must_keep`` names
     candidates admitted first and never removed — a fit set chosen on other
     grounds, extended by whatever the data can still determine beside it;
     their own 1σ within the final set is reported like the others'.
     """
     params = dict(params if params is not None else problem.initial_params())
     jac, names = sensitivity_jacobian(problem, params)
+    jac = np.asarray(jac, dtype=float)
+    _require_nonempty(jac, names)
     if sigma is None:
-        sigma = residual_scale(problem, params, n_fitted=len(names))
-    jac = np.asarray(jac, dtype=float) / float(sigma)
+        rank = _covariance(_whiten(jac, problem, None))[2]
+        sigma = residual_scale(problem, params, rank=rank)
+        if sigma is None:
+            raise ValueError(
+                f"choosing a fit set needs a noise scale, and {len(jac)} "
+                f"measurement(s) against {rank} constrained combination(s) "
+                f"leave none to estimate. Pass sigma=: a standard deviation, "
+                f"one per readout key, or a measurement covariance."
+            )
+    jac = _whiten(jac, problem, sigma)
 
     col = np.linalg.norm(jac, axis=0)
     rel = col / max(col.max(), 1e-300)
@@ -519,7 +851,7 @@ def choose_fit_set(
             continue
         trial = keep + [i]
         sub = jac[:, trial]
-        cov, undetermined = _covariance(sub)
+        cov, undetermined, _ = _covariance(sub)
         if undetermined[-1]:
             drop[names[i]] = "undetermined: no finite 1σ within the set"
             continue
@@ -548,7 +880,7 @@ def choose_fit_set(
     # member until every kept 1σ is within the tolerance.
     while keep:
         sub = jac[:, keep]
-        cov, undetermined = _covariance(sub)
+        cov, undetermined, _ = _covariance(sub)
         sd = np.sqrt(np.clip(np.diag(cov), 0.0, None))
         sd[undetermined] = np.inf
         removable = np.array([idx not in forced for idx in keep])
@@ -568,7 +900,7 @@ def choose_fit_set(
         drop=drop,
         std_decades=std,
         rel_sensitivity={names[i]: float(rel[i]) for i in range(len(names))},
-        sigma=float(sigma),
+        sigma=sigma,
     )
 
 
@@ -576,7 +908,7 @@ def choose_fittable(
     problem,
     candidates=None,
     *,
-    sigma: float | None = None,
+    sigma: float | Mapping | np.ndarray | None = None,
     struct_tol: float = 1e-6,
     corr_tol: float = 0.95,
     std_tol: float = 1.0,
@@ -614,7 +946,7 @@ def choose_fittable(
     }
     wide = problem.with_params(refs)
     if sigma is None:
-        sigma = residual_scale(wide, wide.initial_params(), n_fitted=0)
+        sigma = residual_scale(wide, wide.initial_params(), rank=0)
     return choose_fit_set(
         wide,
         struct_tol=struct_tol,
@@ -637,9 +969,17 @@ def log_summary(report: IdentifiabilityReport, logger) -> None:
     if structural:
         logger.warning(
             "identifiability: %d parameter(s) move no reporter and cannot be "
-            "fit — %s; fix at literature values (see history.identifiability).",
+            "fit - %s; fix at literature values (see history.identifiability).",
             len(structural),
             ", ".join(structural),
+        )
+    if report.tradeoffs:
+        logger.info(
+            "identifiability: %d change(s) of parameters no reporter sees "
+            "(decades): %s%s",
+            len(report.tradeoffs),
+            "; ".join(str(t) for t in report.tradeoffs[:5]),
+            "; ..." if len(report.tradeoffs) > 5 else "",
         )
     if report.on_bound:
         logger.warning(
@@ -648,6 +988,17 @@ def log_summary(report: IdentifiabilityReport, logger) -> None:
             "parameter.",
             ", ".join(f"{n} = {v:.4g}" for n, v in report.on_bound.items()),
         )
+    if not report.calibrated:
+        logger.warning(
+            "identifiability: uncalibrated - %d measurement(s) constrain %d "
+            "of %d parameter combination(s) and the residuals give no "
+            "estimate of the noise, so no uncertainty is reported; pass "
+            "sigma= to fit or identifiability_report.",
+            report.n_measured,
+            report.rank,
+            len(report.names),
+        )
+        return
     logger.info(
         "identifiability: %d/%d parameters data-identifiable, %d confounded "
         "pair(s); see history.identifiability for the full report.",
@@ -677,7 +1028,7 @@ class RedundancyGroup:
     def describe(self) -> str:
         first = self.parameters[0]
         parts = [
-            f"∂f/∂{p} = {r} · ∂f/∂{first}"
+            f"df/d{p} = {r} * df/d{first}"
             for p, r in zip(self.parameters[1:], self.ratios[1:])
         ]
         return "; ".join(parts)

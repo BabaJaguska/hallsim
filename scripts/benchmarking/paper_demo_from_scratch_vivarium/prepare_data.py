@@ -99,7 +99,8 @@ def main(geo_dir, out_json):
                 log2_fold_change=out,
             ),
             indent=1,
-        )
+        ),
+        encoding="utf-8",
     )
     print(
         f"read {ACCESSION} on {gpl.name} in {t_read:.0f} s: "

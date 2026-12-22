@@ -192,15 +192,19 @@ def test_a_page_bakes_to_a_static_site(page, tmp_path):
     from hallsim.view._bake import setting_key
 
     out = bake(page, tmp_path / "site", step=0.5, quiet=True)
-    index = json.loads((out / "index.json").read_text())
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
     assert [lv["handle"] for lv in index["levers"]] == ["Oxidative load"]
     assert [r["name"] for r in index["rows"]] == ["fast", "slow"]
     assert set(index["layouts"]["composite"]) == {"5", "2"}
     names = sorted(p.name for p in (out / "data" / "composite").glob("*"))
     assert names == ["0.00.json", "0.50.json", "1.00.json"]
     assert setting_key((1.0,)) == "1.00"
-    ref = json.loads((out / "reference" / "composite.json").read_text())
-    top = json.loads((out / "data" / "composite" / "1.00.json").read_text())
+    ref = json.loads(
+        (out / "reference" / "composite.json").read_text(encoding="utf-8")
+    )
+    top = json.loads(
+        (out / "data" / "composite" / "1.00.json").read_text(encoding="utf-8")
+    )
     assert len(top["series"]["fast"][0]) == len(ref["t"])
     # the handle doubles the production rate, so more ROS at the end
     assert top["series"]["fast"][0][-1] > ref["series"]["fast"][0][-1]
@@ -262,7 +266,7 @@ def test_a_saved_run_renders(tmp_path):
         "concordance_post": {"a": {"5": block}},
         "readouts": [],
     }
-    (run / "summary.json").write_text(json.dumps(summary))
+    (run / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
     assert _fit.find_runs([run, tmp_path / "missing"]) == [run]
     view = _fit.run_view(_fit.load_run(run))
     figures = [c for c in view.children if type(c).__name__ == "Graph"]

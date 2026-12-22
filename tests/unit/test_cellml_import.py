@@ -126,7 +126,7 @@ def _closed_form(t, k=0.5, x_init=2.0, target=3.0):
 @pytest.fixture(scope="module")
 def cellml_file(tmp_path_factory):
     path = tmp_path_factory.mktemp("cellml") / "decay_with_pulse.cellml"
-    path.write_text(DECAY_WITH_PULSE)
+    path.write_text(DECAY_WITH_PULSE, encoding="utf-8")
     return path
 
 
@@ -232,7 +232,7 @@ def test_the_trajectory_matches_the_closed_form(cellml_file):
 
 def test_a_modular_model_is_refused_with_the_reason(tmp_path):
     path = tmp_path / "modular.cellml"
-    path.write_text(MODULAR)
+    path.write_text(MODULAR, encoding="utf-8")
     with pytest.raises(UnsupportedCellMLFeatureError, match="modular.cellml"):
         cellml_to_sbml(path)
 

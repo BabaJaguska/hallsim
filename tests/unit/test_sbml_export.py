@@ -44,7 +44,7 @@ def test_document_transcribes_the_composite(tmp_path):
     comp = build(tmp_path)
     out = tmp_path / "composite.xml"
     text = comp.to_sbml(str(out))
-    assert out.read_text() == text
+    assert out.read_text(encoding="utf-8") == text
     doc = libsbml.readSBMLFromString(text)
     assert (
         doc.getNumErrors(libsbml.LIBSBML_SEV_ERROR) == 0
@@ -129,7 +129,7 @@ def test_events_drivers_and_steps_export(tmp_path):
     from hallsim.composite import single_process_composite
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     proc = process_from_sbml(str(path), name="m").reconciled_to(2.0)
     a = process_from_sbml(
         _write(tmp_path, "a", COMPARTMENTS), name="a"

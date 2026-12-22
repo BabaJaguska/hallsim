@@ -620,7 +620,7 @@ class HandleEffect:
             lines.append(f"  wrote {name}: {before:g} -> {after:g}")
         if self.silent:
             lines.append(
-                "  INERT: every write landed and nothing changed — the value "
+                "  INERT: every write landed and nothing changed - the value "
                 "is read by nothing, so this handle cannot change an answer"
             )
         elif self.inert:

@@ -40,7 +40,7 @@ from hallsim.scheduler import Scheduler
 CONFIG_PATH = (
     sys.argv[1] if len(sys.argv) > 1 else "configs/bench_population.json"
 )
-with open(CONFIG_PATH) as f:
+with open(CONFIG_PATH, encoding="utf-8") as f:
     cfg = json.load(f)
 MODEL = cfg["model"]
 T_END = float(cfg["t_end"])

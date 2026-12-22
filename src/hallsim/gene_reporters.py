@@ -619,7 +619,7 @@ def load_gene_expression(
     """
     verify_checksum(series_matrix_path)
     verify_checksum(platform_path)
-    with open(series_matrix_path) as f:
+    with open(series_matrix_path, encoding="utf-8") as f:
         lines = f.readlines()
     taxid = next(
         (
@@ -796,7 +796,7 @@ def symbols_for_accessions(
         ).hexdigest()[:24]
         path = cache / f"{key}.json"
         if path.exists():
-            hits = json.loads(path.read_text())
+            hits = json.loads(path.read_text(encoding="utf-8"))
         else:
             form = {
                 "q": ",".join(batch),
@@ -1032,7 +1032,7 @@ def platform_table(lines) -> list[str]:
 def _write_atomic(path: Path, lines) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + ".part")
-    with open(part, "w") as out:
+    with open(part, "w", encoding="utf-8") as out:
         out.writelines(lines)
     os.replace(part, path)
 
@@ -1055,7 +1055,9 @@ def fetch_geo_series(
     if not series_matrix_path.exists():
         log.info("fetching %s -> %s", matrix_url, series_matrix_path)
         with urllib.request.urlopen(matrix_url, timeout=timeout) as resp:
-            with gzip.open(resp, "rt", errors="replace") as fh:
+            with gzip.open(
+                resp, "rt", errors="replace", encoding="utf-8"
+            ) as fh:
                 _write_atomic(series_matrix_path, fh)
         log.info(
             "sha256 %s  %s",
@@ -1065,7 +1067,9 @@ def fetch_geo_series(
     if not platform_path.exists():
         log.info("fetching %s -> %s", soft_url, platform_path)
         with urllib.request.urlopen(soft_url, timeout=timeout) as resp:
-            with gzip.open(resp, "rt", errors="replace") as fh:
+            with gzip.open(
+                resp, "rt", errors="replace", encoding="utf-8"
+            ) as fh:
                 _write_atomic(platform_path, platform_table(fh))
         log.info(
             "sha256 %s  %s", record_checksum(platform_path), platform_path.name
@@ -1288,7 +1292,7 @@ class ConcordanceResult:
         lines.append(
             f"  {'observable':<28}  {'gene':<10}  "
             + (f"{'provenance':<10}  " if mixed else "")
-            + f"{'Δ_sim·sign':>12}  {'Δ_data':>10}  match"
+            + f"{'Δ_sim*sign':>12}  {'Δ_data':>10}  match"
         )
         for r in self.rows:
             mk = "OK" if r.sign_match else "X"

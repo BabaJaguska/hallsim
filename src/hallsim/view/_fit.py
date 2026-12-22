@@ -19,11 +19,11 @@ def find_runs(paths) -> list[Path]:
 
 def load_run(folder) -> dict:
     folder = Path(folder)
-    with open(folder / "summary.json") as f:
+    with open(folder / "summary.json", encoding="utf-8") as f:
         summary = json.load(f)
     config = {}
     if (folder / "config.json").exists():
-        with open(folder / "config.json") as f:
+        with open(folder / "config.json", encoding="utf-8") as f:
             config = json.load(f)
     return {
         "name": folder.name,

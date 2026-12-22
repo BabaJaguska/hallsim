@@ -77,7 +77,7 @@ def _sbml(substance: str = "", species_attrs: str = "", level: int = 2):
 
 def _process(tmp_path, name, **kw):
     path = tmp_path / f"{name}.xml"
-    path.write_text(_sbml(**kw))
+    path.write_text(_sbml(**kw), encoding="utf-8")
     return process_from_sbml(str(path), name=name)
 
 

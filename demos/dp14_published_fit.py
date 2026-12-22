@@ -39,7 +39,7 @@ REPORTED_CHI2 = 70.4278
 def observable_map(xml_path=DP14_SBML_PATH):
     """``{obs_name: (scale_param, (species, ...))}`` from the SBML's own
     assignment rules — the paper's observables in terms of model states."""
-    xml = Path(xml_path).read_text()
+    xml = Path(xml_path).read_text(encoding="utf-8")
     species = set(re.findall(r'<species\b[^>]*\bid="([^"]+)"', xml))
     out = {}
     for rule in re.finditer(
@@ -115,7 +115,7 @@ def verify(reported: float | None = REPORTED_CHI2):
     observations, scales = {}, {}
     for name, (t, y, sd) in data.items():
         if name not in obs_map:
-            log.warning("no assignment rule for observable %r — skipped", name)
+            log.warning("no assignment rule for observable %r - skipped", name)
             continue
         scale_param, members = obs_map[name]
         key = tuple(f"dp14/{m}" for m in members)

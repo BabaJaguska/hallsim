@@ -970,7 +970,7 @@ class SenescentProtonLeak(Process):
 
     hallmark = "Cellular Senescence"
     reference = "Passos et al. 2010, Mol Syst Biol 6:347"
-    description = "SA-β-gal → proton-leak conductance (senescent uncoupling)."
+    description = "SA-β-gal -> proton-leak conductance (senescent uncoupling)."
 
     timescale: float | None = eqx.field(static=True, default=3600.0)
     basal: float = 1.0
@@ -1125,7 +1125,7 @@ def build_mitochondrial_aging_composite(
             source_descriptions=("mitochondrial ROS relative to basal",),
             handle="Mitochondrial Dysfunction",
             reference="Passos et al. 2007, PLoS Biol 5:e110",
-            description="mitochondrial ROS → DallePezze ROS pool.",
+            description="mitochondrial ROS -> DallePezze ROS pool.",
         ),
     }
 

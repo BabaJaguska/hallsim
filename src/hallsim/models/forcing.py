@@ -58,7 +58,7 @@ class PulseSource(Process):
                 role=PortRole.ASSIGNED,
                 default=0.0,
                 units=self.signal_units,
-                description="rectangular forcing amplitude·1[t_start,t_end)",
+                description="rectangular forcing amplitude*1[t_start,t_end)",
                 ontology=self.signal_ontology or {},
             )
         }
@@ -155,7 +155,7 @@ def _check_exposure(
     if native > 0 and (ratio > warn_factor or ratio < 1.0 / warn_factor):
         log.warning(
             "%s/%s %s [%.4g, %.4g] delivers %s %.4g vs the model's native "
-            "%.4g (%.3gx) — rescale the driven rate by ~1/%.3g or match the "
+            "%.4g (%.3gx) - rescale the driven rate by ~1/%.3g or match the "
             "native window.",
             target,
             input_name,

@@ -245,7 +245,7 @@ class TestSBMLQualRejected:
 
     def test_qual_model_is_rejected_by_name(self, tmp_path):
         path = tmp_path / "toy_qual.xml"
-        path.write_text(SBML_QUAL)
+        path.write_text(SBML_QUAL, encoding="utf-8")
         with pytest.raises(Exception) as exc:
             process_from_sbml(str(path), name="toy")
         assert "qual" in str(exc.value).lower()
@@ -315,7 +315,7 @@ class TestEventTargetKeepsPublishedInitial:
         from hallsim.composite import single_process_composite
 
         path = tmp_path / "ev.xml"
-        path.write_text(SBML_EVENT_ON_NONZERO_SPECIES)
+        path.write_text(SBML_EVENT_ON_NONZERO_SPECIES, encoding="utf-8")
         proc = process_from_sbml(str(path), name="ev")
         comp = single_process_composite(proc, name="ev")
         store = comp.initial_state()
@@ -325,7 +325,7 @@ class TestEventTargetKeepsPublishedInitial:
         from hallsim.sbml_events import translate_events
 
         path = tmp_path / "ev.xml"
-        path.write_text(SBML_EVENT_ON_NONZERO_SPECIES)
+        path.write_text(SBML_EVENT_ON_NONZERO_SPECIES, encoding="utf-8")
         events = translate_events(str(path), ("S",), {"k": 0.1}, "ev")
         assert events, "expected the <event> to translate"
         ports = events[0].ports_schema()
@@ -386,7 +386,7 @@ class TestProvenance:
         from hallsim.composite import single_process_composite
 
         path = tmp_path / "sink.xml"
-        path.write_text(SBML_WITH_INERT_SINK)
+        path.write_text(SBML_WITH_INERT_SINK, encoding="utf-8")
         proc = process_from_sbml(str(path), name="sink")
         assert proc.frozen_species() == []
         comp = single_process_composite(proc)
@@ -404,7 +404,7 @@ class TestProvenance:
         from hallsim.composite import single_process_composite
 
         path = tmp_path / "sink.xml"
-        path.write_text(SBML_WITH_INERT_SINK)
+        path.write_text(SBML_WITH_INERT_SINK, encoding="utf-8")
         proc = process_from_sbml(str(path), name="sink").with_frozen("B")
         assert proc.frozen_species() == ["B"]
         comp = single_process_composite(proc)
@@ -442,7 +442,8 @@ def test_a_pmc_id_imports_from_the_paper_supplement(tmp_path, monkeypatch):
         'constant="true"/></listOfReactants><kineticLaw><math '
         'xmlns="http://www.w3.org/1998/Math/MathML"><apply><times/>'
         "<ci>k</ci><ci>X</ci></apply></math></kineticLaw></reaction>"
-        "</listOfReactions></model></sbml>\n"
+        "</listOfReactions></model></sbml>\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         literature,

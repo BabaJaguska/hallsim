@@ -176,7 +176,7 @@ def equilibrium(f, x0, *, laws=None, y_ref=None, tol=1e-11, maxiter=100):
         if not bool(jnp.all(jnp.isfinite(step))):
             log.warning(
                 "equilibrium: singular Jacobian at %s. A conserved moiety "
-                "does this at every state — pass laws=conservation_laws("
+                "does this at every state - pass laws=conservation_laws("
                 "composite, y0) to pin the totals.",
                 np.asarray(x),
             )
@@ -228,7 +228,7 @@ def fold_coefficient(f, x0, laws=None):
     ev, V = np.linalg.eig(A)
     k = int(np.argmin(np.abs(ev)))
     if abs(ev[k].imag) > _IMAG_TOL:
-        raise ValueError("critical eigenvalue is complex — not a fold")
+        raise ValueError("critical eigenvalue is complex - not a fold")
     q = np.real(V[:, k])
     q = q / np.linalg.norm(q)
     evL, W = np.linalg.eig(A.T)
@@ -426,7 +426,7 @@ def codim1_scan(
             if abs(lam.real) > 1e-3 or abs(lam.imag) > _IMAG_TOL:
                 log.warning(
                     "codim1_scan: lost the branch between %.6g and %.6g with "
-                    "critical eigenvalue %.3g — Newton failure, not a fold.",
+                    "critical eigenvalue %.3g - Newton failure, not a fold.",
                     params[i - 1],
                     params[i],
                     lam,

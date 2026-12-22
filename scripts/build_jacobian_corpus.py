@@ -159,7 +159,7 @@ def main() -> None:
     out = MANIFEST / "manifest.jsonl"
     done = set()
     if out.exists():  # resumable: a re-run skips what already landed
-        for line in out.read_text().splitlines():
+        for line in out.read_text(encoding="utf-8").splitlines():
             try:
                 done.add(json.loads(line)["key"])
             except Exception:
@@ -171,7 +171,9 @@ def main() -> None:
         "JAX_PLATFORMS": "cpu",
         "HALLSIM_COMPILATION_CACHE_DIR": "off",
     }
-    with out.open("a") as fh:  # stream: a kill loses one model, not the run
+    with out.open(
+        "a", encoding="utf-8"
+    ) as fh:  # stream: a kill loses one model, not the run
         for i, (key, source) in enumerate(models, 1):
             if key in done:
                 continue

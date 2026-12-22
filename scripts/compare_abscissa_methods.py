@@ -156,7 +156,9 @@ def main():
             }
         )
 
-    (OUT / "abscissa_methods.json").write_text(json.dumps(rows, indent=1))
+    (OUT / "abscissa_methods.json").write_text(
+        json.dumps(rows, indent=1), encoding="utf-8"
+    )
 
     # --- 1. soundness -----------------------------------------------------
     tol = 1e-9

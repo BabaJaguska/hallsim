@@ -95,7 +95,7 @@ class TestIdentityStamp:
                 {"arm": "delay on", "composite": self._comp(), "d": 4.00},
             ],
         )
-        rows = json.loads(out.read_text())["rows"]
+        rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
         assert (
             rows[0]["composite"]["structure"]
             == rows[1]["composite"]["structure"]
@@ -107,7 +107,7 @@ class TestIdentityStamp:
         from hallsim.io import write_results
 
         out = write_results(tmp_path / "r.json", [{"x": 1}], note="hello")
-        payload = json.loads(out.read_text())
+        payload = json.loads(out.read_text(encoding="utf-8"))
         assert payload["note"] == "hello"
         assert "hallsim_commit" in payload["versions"]
         assert payload["rows"] == [{"x": 1}]

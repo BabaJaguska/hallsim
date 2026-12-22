@@ -101,7 +101,7 @@ print(
     f"largest relative disagreement {gap:.3g}"
 )
 
-with open(OUT, "w") as fh:
+with open(OUT, "w", encoding="utf-8") as fh:
     json.dump(
         dict(
             composite="multi_hallmark",

@@ -952,7 +952,7 @@ class Composite(eqx.Module):
         ]
         if loose:
             log.warning(
-                "no process writes the driver port for %s — each holds its "
+                "no process writes the driver port for %s - each holds its "
                 "port default for the whole run, which is the deposit's "
                 "published value and not a resting condition.",
                 ", ".join(sorted(loose)),
@@ -1534,7 +1534,7 @@ class Composite(eqx.Module):
 
         text = composite_to_sbml(self, model_id=model_id)
         if path is not None:
-            with open(path, "w") as f:
+            with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
         return text
 

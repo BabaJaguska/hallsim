@@ -343,8 +343,8 @@ def build_composite(tmp: Path) -> Composite:
     from hallsim.models.gain_edge import GainEdge
     from hallsim.models.hill_edge import HillEdge
 
-    (tmp / "a.xml").write_text(SYNTHETIC["compartments"])
-    (tmp / "b.xml").write_text(SYNTHETIC["rules"])
+    (tmp / "a.xml").write_text(SYNTHETIC["compartments"], encoding="utf-8")
+    (tmp / "b.xml").write_text(SYNTHETIC["rules"], encoding="utf-8")
     a = process_from_sbml(str(tmp / "a.xml"), name="a").reconciled_to(2.0)
     b = process_from_sbml(
         str(tmp / "b.xml"), name="b", native_time_seconds=2.0
@@ -412,7 +412,7 @@ def check_event_composite(tmp: Path, t_end: float = 5.0) -> int:
     is the step times the post-event rate, 6e-3 at a 6/1000 grid here."""
     from hallsim.sbml_export import _sid
 
-    (tmp / "ev.xml").write_text(SYNTHETIC["event"])
+    (tmp / "ev.xml").write_text(SYNTHETIC["event"], encoding="utf-8")
     comp = single_process_composite(
         process_from_sbml(str(tmp / "ev.xml"), name="m")
     )
@@ -515,7 +515,7 @@ def main(argv=None) -> int:
     if args.synthetic:
         for name, text in sorted(SYNTHETIC.items()):
             p = tmp / f"{name}.xml"
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8")
             failures += check_file(
                 str(p), args.t_end or 10.0, label=f"synthetic:{name}"
             )

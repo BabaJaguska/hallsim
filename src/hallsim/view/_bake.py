@@ -224,13 +224,13 @@ def _write_page(page: Page, out: Path) -> None:
     plotly_js = Path(plotly.__file__).parent / "package_data" / "plotly.min.js"
     shutil.copy(plotly_js, out / "plotly.min.js")
     shutil.copy(_HERE / "bake.js", out / "bake.js")
-    text = (_HERE / "bake.html").read_text()
+    text = (_HERE / "bake.html").read_text(encoding="utf-8")
     text = (
         text.replace("{{TITLE}}", html.escape(page.title))
         .replace("{{FONTS}}", GOOGLE_FONTS)
         .replace("{{CSS}}", root_css() + CSS)
     )
-    (out / "index.html").write_text(text)
+    (out / "index.html").write_text(text, encoding="utf-8")
     if page.logos and page.assets_folder:
         (out / "assets").mkdir(exist_ok=True)
         for f, _ in page.logos:
@@ -240,7 +240,9 @@ def _write_page(page: Page, out: Path) -> None:
 
 
 def _dump(path: Path, payload) -> None:
-    path.write_text(json.dumps(payload, separators=(",", ":")))
+    path.write_text(
+        json.dumps(payload, separators=(",", ":")), encoding="utf-8"
+    )
 
 
 def bake(

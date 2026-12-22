@@ -17,7 +17,7 @@ from hallsim.handles import with_handles  # noqa: E402
 from hallsim.scheduler import Scheduler  # noqa: E402
 
 RUN = "outputs/multi_hallmark_calibrate/2026-12-09_17-00-19/summary.json"
-summary = json.load(open(RUN))
+summary = json.load(open(RUN, encoding="utf-8"))
 fitted = {
     f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
     for name, p in summary["params"].items()

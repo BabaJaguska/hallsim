@@ -39,7 +39,7 @@ class StemCellNiche(Process):
     )
 
     severity: float = calibratable(
-        0.0, level=True, description="niche deterioration, 0 healthy → 1."
+        0.0, level=True, description="niche deterioration, 0 healthy -> 1."
     )
     wnt_decay: float = 0.08
     egf_decay: float = 0.08
@@ -52,25 +52,25 @@ class StemCellNiche(Process):
                 role=PortRole.EVOLVED,
                 default=5.0,
                 units="dimensionless",
-                description="Wnt ligand — niche self-renewal signal",
+                description="Wnt ligand - niche self-renewal signal",
             ),
             CROSSTALK_EGF: Port(
                 role=PortRole.EVOLVED,
                 default=5.0,
                 units="dimensionless",
-                description="EGF — niche proliferative signal",
+                description="EGF - niche proliferative signal",
             ),
             CROSSTALK_SHH: Port(
                 role=PortRole.EVOLVED,
                 default=5.0,
                 units="dimensionless",
-                description="Shh — niche structural signal",
+                description="Shh - niche structural signal",
             ),
             CROSSTALK_NOTCH: Port(
                 role=PortRole.EVOLVED,
                 default=5.0,
                 units="dimensionless",
-                description="Notch receptor — lateral inhibition / asymmetric division",
+                description="Notch receptor - lateral inhibition / asymmetric division",
             ),
         }
 

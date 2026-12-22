@@ -43,12 +43,16 @@ class _Problem:
     def __init__(self, jac, names):
         self._jac, self._names = jac, names
         self.fit_arms = ["arm"]
-        self.data = {"arm": {7.0: {"G": 0.0}}}
+        self.data = {"arm": {float(t): {"G": 0.0} for t in range(len(jac))}}
         self.readouts = [type("R", (), {"key": "G"})()]
         self.fittables = {n: None for n in names}
 
     def initial_params(self):
         return {n: 1.0 for n in self._names}
+
+    def observed(self, arm):
+        shape = (1, len(self._jac))
+        return np.zeros(shape), np.ones(shape)
 
     def predicted(self, params, arm, times):
         return np.zeros((1, len(times)))

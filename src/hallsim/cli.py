@@ -1,5 +1,6 @@
 import json
 import logging
+import sys
 
 import click
 import equinox as eqx
@@ -10,7 +11,21 @@ import equinox as eqx
 _LEVELS = [logging.ERROR, logging.WARNING, logging.INFO, logging.DEBUG]
 
 
-@click.group()
+class _Utf8Group(click.Group):
+    """A command group whose output is UTF-8 in any locale. Reports carry
+    arrows and Greek letters, which an ASCII terminal setting cannot encode."""
+
+    def main(self, *args, **kwargs):
+        for stream in (sys.stdout, sys.stderr):
+            encoding = (getattr(stream, "encoding", None) or "").lower()
+            if encoding.replace("-", "") != "utf8" and hasattr(
+                stream, "reconfigure"
+            ):
+                stream.reconfigure(encoding="utf-8")
+        return super().main(*args, **kwargs)
+
+
+@click.group(cls=_Utf8Group)
 @click.version_option(package_name="hallsim")
 @click.option(
     "-v",
@@ -42,7 +57,7 @@ def _set_logging(verbose: int, quiet: bool) -> int:
     return level
 
 
-@click.group()
+@click.group(cls=_Utf8Group)
 @click.version_option(package_name="hallsim")
 @click.option(
     "-v",
@@ -64,7 +79,7 @@ def supply(verbose, quiet):
         logging.getLogger("hallsim.search").setLevel(min(level, logging.INFO))
 
 
-@click.group("hallsim")
+@click.group("hallsim", cls=_Utf8Group)
 @click.version_option(package_name="hallsim")
 def hallsim_cli():
     """hallsim: `simulate` and `supply` under one name, and the server
@@ -229,7 +244,7 @@ def compose(t1, dt, validate):
     ts = result.ts
     ros = result.get("cytoplasm/ROS")
     click.echo(f"\n{'t':>8s}  {'ROS (uM)':>10s}")
-    click.echo(f"{'─' * 8}  {'─' * 10}")
+    click.echo(f"{'-' * 8}  {'-' * 10}")
     indices = list(range(min(5, len(ts)))) + list(
         range(max(5, len(ts) - 3), len(ts))
     )
@@ -317,7 +332,7 @@ def compose_kick(t1, kick_time, kick_ros):
 
     click.echo(f"Perturbation: +{kick_ros} uM ROS at t={kick_time}")
     click.echo(f"\n{'t':>8s}  {'ROS (uM)':>10s}")
-    click.echo(f"{'─' * 8}  {'─' * 10}")
+    click.echo(f"{'-' * 8}  {'-' * 10}")
 
     key_times = [0, kick_time - 1, kick_time, kick_time + 1, t1]
     for target in key_times:
@@ -401,11 +416,11 @@ def validate_demo(strict):
     validator = CompositeValidator(strict=strict)
     report = validator.validate(processes, topology)
 
-    click.echo(f"\n{'═' * 60}")
+    click.echo(f"\n{'=' * 60}")
     click.echo("VALIDATION REPORT")
-    click.echo(f"{'═' * 60}")
+    click.echo(f"{'=' * 60}")
     click.echo(report)
-    click.echo(f"{'═' * 60}")
+    click.echo(f"{'=' * 60}")
     click.echo(f"Valid: {report.is_valid}")
 
     if report.interaction_graph:
@@ -534,7 +549,7 @@ def multiscale(t1, macro_dt):
     alarm = result.get("state/alarm")
 
     click.echo(f"{'t':>8s}  {'ROS (uM)':>10s}  {'beats':>6s}  {'alarm':>6s}")
-    click.echo(f"{'─' * 8}  {'─' * 10}  {'─' * 6}  {'─' * 6}")
+    click.echo(f"{'-' * 8}  {'-' * 10}  {'-' * 6}  {'-' * 6}")
 
     for i in range(len(ts)):
         click.echo(
@@ -1235,7 +1250,7 @@ def reactions(model, species, notes):
     """What a deposit holds: its species, reactions and rate laws.
 
     Choosing a deposit means arguing from its mechanism rather than its title,
-    and this reads the file to show it — compartments, boundary and constant
+    and this reads the file to show it - compartments, boundary and constant
     markers, every reaction's stoichiometry and rate law as written, and the
     bodies of any functionDefinitions the laws call. Species referenced by no
     reaction and no rule are marked UNUSED: they are inert whatever they are
@@ -1264,7 +1279,7 @@ def reactions(model, species, notes):
         # notes that carry a condition hang on single elements, not here.
         blurb = deposit.notes
         if not notes and len(blurb) > 400:
-            blurb = blurb[:400].rstrip() + " … (--notes for all of it)"
+            blurb = blurb[:400].rstrip() + " ... (--notes for all of it)"
         click.echo(f"\nWhat the file says about itself\n  {blurb}")
     if deposit.history:
         click.echo("  " + "; ".join(f"{k}: {v}" for k, v in deposit.history))
@@ -1278,11 +1293,11 @@ def reactions(model, species, notes):
         for unit in deposit.units:
             click.echo(f"  {unit}")
     if deposit.compartments:
-        click.echo("\nCompartments — size divides every concentration in it")
+        click.echo("\nCompartments - size divides every concentration in it")
         for comp in deposit.compartments:
             click.echo(f"  {comp}")
     if deposit.constraints:
-        click.echo("\nConstraints — the author's own validity range")
+        click.echo("\nConstraints - the author's own validity range")
         for constraint in deposit.constraints:
             click.echo(f"  {constraint}")
     if not deposit.reactions and deposit.rules:
@@ -1305,7 +1320,7 @@ def reactions(model, species, notes):
             for sid, qualifier, term in inexact[:8]:
                 click.echo(f"    {sid} {qualifier} {term}")
             if len(inexact) > 8:
-                click.echo(f"    … and {len(inexact) - 8} more")
+                click.echo(f"    ... and {len(inexact) - 8} more")
     if deposit.reactions:
         click.echo("\nReactions")
         for rxn in deposit.reactions:
@@ -1320,7 +1335,7 @@ def reactions(model, species, notes):
             click.echo(f"  {rule}")
     if deposit.initial_assignments:
         click.echo(
-            "\ninitialAssignments — these override the initial values above"
+            "\ninitialAssignments - these override the initial values above"
         )
         for assignment in deposit.initial_assignments:
             click.echo(f"  {assignment}")
@@ -1335,13 +1350,13 @@ def reactions(model, species, notes):
                 + ("is" if len(zeros) == 1 else "are")
                 + " exactly zero "
                 f"({', '.join(p.id for p in zeros[:12])}"
-                + (", …" if len(zeros) > 12 else "")
+                + (", ..." if len(zeros) > 12 else "")
                 + "). A term at zero was set there by someone; what that "
                 "means is yours to decide, and any note above is the only "
                 "place the file says why."
             )
     if deposit.events:
-        click.echo("\nEvents — usually the deposit's protocol")
+        click.echo("\nEvents - usually the deposit's protocol")
         for event in deposit.events:
             click.echo(f"  {event}")
         click.echo(
@@ -1403,7 +1418,7 @@ def find_papers(
     established.
 
     Pass the terms separately. A quoted multi-word argument is one term and is
-    searched as an exact phrase, which almost always returns nothing — on an
+    searched as an exact phrase, which almost always returns nothing - on an
     empty result this prints each term's own count so the two kinds of zero
     cannot be confused.
 
@@ -1433,14 +1448,14 @@ def find_papers(
     field = "" if anywhere else "TITLE_ABS"
     query = " ".join(terms) if raw else list(terms)
     found = search_papers(query, limit=limit, field=field)
-    click.echo(f"{found.hit_count} hits · {found.query}")
+    click.echo(f"{found.hit_count} hits | {found.query}")
     if not found.hit_count:
         if raw:
             click.echo("  no paper matches this query")
             return
         click.echo("  0 together. Each term on its own:")
         for term, count in term_counts(list(terms), field=field).items():
-            phrase = " — searched as an exact phrase" if " " in term else ""
+            phrase = " - searched as an exact phrase" if " " in term else ""
             click.echo(f"    {count:>8}  {term}{phrase}")
         click.echo(
             "  A term at 0 is the reason. Every term high with 0 together is "
@@ -1484,8 +1499,8 @@ def find_papers(
 def screen(model, t_end, source):
     """Screen one model on its own before it joins a composite.
 
-    Imports MODEL — a BioModels id, a path to an SBML, COPASI, CellML or
-    XPPAUT file, or with --source an id in another repository — checks
+    Imports MODEL - a BioModels id, a path to an SBML, COPASI, CellML or
+    XPPAUT file, or with --source an id in another repository - checks
     what the file declares, and runs the numerical check: exploding, vanishing,
     tolerance-sensitive, not at rest, non-tunable. Nothing should be
     composed unscreened.
@@ -1619,7 +1634,7 @@ def rejections(cls, slot):
     click.echo(f"{len(rows)} matching")
     for r in rows:
         click.echo(f"\n  {r.id}  {r.model}")
-        click.echo(f"    {r.failure_class} ({r.slot}) — {r.reason}")
+        click.echo(f"    {r.failure_class} ({r.slot}) - {r.reason}")
         click.echo(f"    evidence: {r.evidence}")
 
 
@@ -1942,7 +1957,7 @@ def census_data_regate(
 
     run = Path(run_dir) if run_dir else outdir("census-data") / "latest"
     if models_run is None:
-        cfg = json.loads((run / "config.json").read_text())
+        cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
         models_run = cfg["models_run"]
     models = load_models(models_run, usable_only=not all_models)
     n = regate(
@@ -2000,7 +2015,7 @@ def stiffness(macro_dt):
     click.echo(
         "STIFF groups are integrated implicitly (Kvaerno5 + scaled vector "
         "atol); the rest explicitly (Tsit5). Stiffness index = "
-        "max|Re λ| × macro_dt = stability-limited substeps per interval."
+        "max|Re λ| x macro_dt = stability-limited substeps per interval."
     )
 
 
@@ -2403,7 +2418,7 @@ def view(
     with a signal trace; with --run, a saved calibration run too. With
     --bake, write the levers as a static site instead of serving.
 
-    TARGET is module:name — a composite, a `hallsim.view.Page`, or a
+    TARGET is module:name - a composite, a `hallsim.view.Page`, or a
     callable returning either. A composite gets one slider per registry
     handle that reaches it, a panel per written state grouped by process,
     and a control preset at zero severity.
@@ -2442,36 +2457,36 @@ def info():
     click.echo()
     click.echo("Core concepts:")
     click.echo(
-        "  Process   — Equinox module declaring ports + computing derivatives/updates"
+        "  Process   - Equinox module declaring ports + computing derivatives/updates"
     )
     click.echo(
-        "  Port      — Named connection point (INPUT / EVOLVED / EXCLUSIVE / LATCHED)"
+        "  Port      - Named connection point (INPUT / EVOLVED / EXCLUSIVE / LATCHED)"
     )
-    click.echo("  Topology  — Wires process ports to shared store paths")
+    click.echo("  Topology  - Wires process ports to shared store paths")
     click.echo(
-        "  Composite — Bundles processes + topology, auto-groups by timescale"
+        "  Composite - Bundles processes + topology, auto-groups by timescale"
     )
     click.echo(
-        "  Scheduler — Default runner: multi-rate, native batched populations,"
+        "  Scheduler - Default runner: multi-rate, native batched populations,"
     )
     click.echo("              JIT/grad-friendly, single-group fast path")
     click.echo()
     click.echo("Process kinds:")
     click.echo(
-        "  CONTINUOUS — derivative(t, state) -> dy/dt, solved by Diffrax ODE"
+        "  CONTINUOUS - derivative(t, state) -> dy/dt, solved by Diffrax ODE"
     )
     click.echo(
-        "  DISCRETE   — update(t, state) -> delta, called every dt_step seconds"
+        "  DISCRETE   - update(t, state) -> delta, called every dt_step seconds"
     )
     click.echo(
-        "  EVENT      — condition + handler, fires on False->True crossing"
+        "  EVENT      - condition + handler, fires on False->True crossing"
     )
     click.echo()
     click.echo("Validation layer:")
-    click.echo("  UnitChecker      — pint-based dimensional analysis")
-    click.echo("  SemanticChecker  — ontology-based species disambiguation")
-    click.echo("  GraphAnalyzer    — feedback loops, fan-in, coupling density")
-    click.echo("  CouplingAuditor  — duplicate reaction detection")
+    click.echo("  UnitChecker      - pint-based dimensional analysis")
+    click.echo("  SemanticChecker  - ontology-based species disambiguation")
+    click.echo("  GraphAnalyzer    - feedback loops, fan-in, coupling density")
+    click.echo("  CouplingAuditor  - duplicate reaction detection")
     click.echo()
     click.echo("CLI commands:")
     rows = []
@@ -2485,7 +2500,7 @@ def info():
     width = max(len(n) for n, _ in rows)
     for name, cmd in rows:
         click.echo(
-            f"  simulate {name:<{width}}  — {cmd.get_short_help_str(limit=70)}"
+            f"  simulate {name:<{width}}  - {cmd.get_short_help_str(limit=70)}"
         )
     click.echo()
     click.echo("Python usage:")

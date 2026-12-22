@@ -93,7 +93,7 @@ def main(reference, sweep_dir, tag, out_csv, ref_key="tight"):
             f"period {period:.4f} h ({r['p53_period_dev_pct']:+.3f}%)  "
             f"amplitude {r['p53_amplitude_dev_pct']:+.3f}%"
         )
-    with open(out_csv, "w", newline="") as fh:
+    with open(out_csv, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)

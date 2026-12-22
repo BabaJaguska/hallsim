@@ -21,7 +21,7 @@ NAMES = (
     "mdm2_degradation",
     "dna_repair",
 )
-fit = json.load(open(sys.argv[2]))
+fit = json.load(open(sys.argv[2], encoding="utf-8"))
 POINTS = {
     "my Adam fit (best_params)": [fit["fitted"][n] for n in NAMES],
     "published hallsim fit": [
@@ -59,4 +59,4 @@ for label, theta in POINTS.items():
         held,
         pred[-1, 0],
     )
-json.dump(out, open(sys.argv[3], "w"), indent=1)
+json.dump(out, open(sys.argv[3], "w", encoding="utf-8"), indent=1)

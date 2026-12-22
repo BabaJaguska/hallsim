@@ -145,13 +145,13 @@ def save_outputs(
             for r in problem.readouts
         ],
     }
-    with open(out / "summary.json", "w") as f:
+    with open(out / "summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     # The convention: every run folder says what produced it — the whole
     # problem definition and the fit's settings — beside its numbers.
     from datetime import datetime
 
-    with open(out / "config.json", "w") as f:
+    with open(out / "config.json", "w", encoding="utf-8") as f:
         json.dump(
             {
                 "written": datetime.now().isoformat(timespec="seconds"),
@@ -192,7 +192,7 @@ def format_table(pre, post, fit_arms=()) -> str:
             post_r = rows_by_gene(post[arm][t])
             out.append(
                 f"  day {t:g}   {'gene':<9}{'measured':>10}"
-                f"{'model(oob)':>12}{'model(cal)':>12}   {'|err|oob→cal':>14}"
+                f"{'model(oob)':>12}{'model(cal)':>12}   {'|err|oob->cal':>14}"
             )
             for g in pre_r:
                 e0 = abs(pre_r[g].delta_sim - pre_r[g].delta_data)
@@ -200,15 +200,15 @@ def format_table(pre, post, fit_arms=()) -> str:
                 out.append(
                     f"  {'':<9}{g:<9}{pre_r[g].delta_data:>+10.3f}"
                     f"{pre_r[g].delta_sim:>+12.4f}"
-                    f"{post_r[g].delta_sim:>+12.4f}   {e0:>6.3f}→{e1:<6.3f}"
+                    f"{post_r[g].delta_sim:>+12.4f}   {e0:>6.3f}->{e1:<6.3f}"
                 )
             out.append(
                 f"  {'':<9}{'mean|err|':<9}{'':>10}{'':>12}{'':>12}   "
-                f"{pre[arm][t].mean_abs_error:>6.3f}→"
+                f"{pre[arm][t].mean_abs_error:>6.3f}->"
                 f"{post[arm][t].mean_abs_error:<6.3f}   "
-                f"sign {pre[arm][t].sign_agreement * 100:.0f}→"
+                f"sign {pre[arm][t].sign_agreement * 100:.0f}->"
                 f"{post[arm][t].sign_agreement * 100:.0f}%  "
-                f"ρ {pre[arm][t].spearman_r:+.2f}→"
+                f"ρ {pre[arm][t].spearman_r:+.2f}->"
                 f"{post[arm][t].spearman_r:+.2f}"
             )
     return "\n".join(out)

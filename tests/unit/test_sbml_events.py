@@ -126,7 +126,7 @@ def test_event_math_goes_through_sympy(tmp_path):
     from hallsim.sbml_events import translate_events
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     (ev,) = translate_events(str(path), ("X",), {"k": 0.5, "cell": 1.0}, "m")
     state = {"X": jnp.asarray(1.0), "k": jnp.asarray(0.5)}
     assert not bool(ev.condition(1.9, state))
@@ -147,7 +147,7 @@ def test_a_reconciled_model_fires_its_event_on_the_composite_clock(tmp_path):
     from hallsim.scheduler import Scheduler
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     proc = process_from_sbml(str(path), name="m").reconciled_to(2.0)
     res = Scheduler().run(
         single_process_composite(proc),
@@ -170,7 +170,7 @@ def test_a_nested_composite_expands_each_event_once(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     inner = single_process_composite(process_from_sbml(str(path), name="m"))
     outer = Composite({"o": inner}, semantic_validation=False, validate=False)
     events = [n for n, p in outer.processes.items() if p.kind is p.kind.EVENT]
@@ -188,7 +188,7 @@ def test_an_event_follows_its_owner_to_the_wired_path(tmp_path):
     from hallsim.scheduler import Scheduler
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     proc = process_from_sbml(str(path), name="m")
     wired = Composite(
         {"a": proc}, {"a": {"X": "cell/X"}}, semantic_validation=False
@@ -218,7 +218,7 @@ def test_an_import_with_events_is_one_structure(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
 
     def static_arrays(proc):
         return [
@@ -253,7 +253,7 @@ def test_the_protocol_is_readable_and_priced_on_the_clock(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     proc = process_from_sbml(str(path), name="m")
     (entry,) = proc.protocol()
     assert entry["time"] == 2.0
@@ -273,7 +273,7 @@ def test_a_protocol_that_spans_decades_names_the_clock(tmp_path, caplog):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="hallsim.sbml_import"):
         process_from_sbml(str(path), name="m", native_time_seconds=1e9)
     assert "the clock is wrong" in caplog.text
@@ -287,12 +287,12 @@ def test_reading_an_event_set_species_drops_only_its_events(tmp_path, caplog):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(EVENT_MODEL)
+    path.write_text(EVENT_MODEL, encoding="utf-8")
     mixed = process_from_sbml(str(path), name="m")
     with pytest.raises(ValueError, match="cannot be dropped alone"):
         mixed.with_species_input("X")
 
-    path.write_text(_species_only_event_model())
+    path.write_text(_species_only_event_model(), encoding="utf-8")
     proc = process_from_sbml(str(path), name="m")
     with caplog.at_level(logging.WARNING, logger="hallsim.sbml_import"):
         read = proc.with_species_input("X")
@@ -308,7 +308,7 @@ def test_a_pulse_on_an_event_set_species_takes_the_protocol_dose(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(_species_only_event_model())
+    path.write_text(_species_only_event_model(), encoding="utf-8")
     processes = {"m": process_from_sbml(str(path), name="m")}
     topology = {"m": {"X": "m/X"}}
     _, _, src = drive_pulse(
@@ -324,7 +324,7 @@ def test_a_profile_on_an_event_set_species_takes_the_protocol_dose(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "ev.xml"
-    path.write_text(_species_only_event_model())
+    path.write_text(_species_only_event_model(), encoding="utf-8")
     processes = {"m": process_from_sbml(str(path), name="m")}
     topology = {"m": {"X": "m/X"}}
     _, _, src = drive_profile(

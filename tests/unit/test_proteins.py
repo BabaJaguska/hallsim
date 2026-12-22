@@ -55,7 +55,7 @@ PRT\tP04637\tp53\t9606\tHomo sapiens\tUniProt\t1\t[MS,MS:1001155,x,]\t1\tnull\tn
 
 def _write(tmp_path, text, name="test.mzTab"):
     path = tmp_path / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 

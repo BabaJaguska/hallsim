@@ -45,7 +45,7 @@ MODEL = """\
 
 def test_ssa_uses_source_stoichiometry_and_preserves_counts(tmp_path):
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay")
 
     result = simulate_ssa(
@@ -115,7 +115,7 @@ def test_ssa_rejects_fractional_initial_counts():
 
 def test_scheduler_can_advance_an_explicit_stochastic_process(tmp_path):
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay").as_stochastic()
     composite = Composite(
         processes={"decay": process},
@@ -138,7 +138,7 @@ def test_scheduler_can_advance_an_explicit_stochastic_process(tmp_path):
 
 def test_composite_rejects_continuous_writer_on_stochastic_count(tmp_path):
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     stochastic = process_from_sbml(str(path), name="decay").as_stochastic()
 
     class ContinuousWriter(Process):
@@ -168,7 +168,8 @@ def _decay_composite(tmp_path, initial_amount=10):
     path.write_text(
         textwrap.dedent(MODEL).replace(
             'initialAmount="10"', f'initialAmount="{initial_amount}"'
-        )
+        ),
+        encoding="utf-8",
     )
     process = process_from_sbml(str(path), name="decay").as_stochastic()
     return Composite(
@@ -255,7 +256,7 @@ def test_ssa_samples_only_reactions_that_have_already_fired(
     tmp_path, provider
 ):
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay")
     # Independently reconstruct the exact event times of pure death A -> B.
     key = jax.random.PRNGKey(4)
@@ -280,7 +281,7 @@ def test_ssa_samples_only_reactions_that_have_already_fired(
 @pytest.mark.parametrize("provider", [None, lambda t, state: None])
 def test_ssa_event_limit_is_not_silent(tmp_path, provider):
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay")
     with pytest.raises(RuntimeError, match="max_events"):
         simulate_ssa(
@@ -293,7 +294,7 @@ def test_a_stochastic_copy_integrates_a_sink_the_caller_held(tmp_path):
     reaction-level copy moves a held sink, and its declared stoichiometry
     says so too."""
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay")
     # Nothing is held at import; hold one to make the case.
     process = process.with_frozen("B")
@@ -322,7 +323,7 @@ def test_a_driven_constant_reaches_the_stochastic_member(tmp_path):
     the propensities read the driving port, held over each window, in the
     compiled lane and the eager one alike."""
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = (
         process_from_sbml(str(path), name="decay")
         .as_stochastic()
@@ -356,7 +357,7 @@ def test_a_provider_supplies_a_driven_constant_from_the_start(tmp_path):
     """A driven constant no ``y0`` entry carries is read from the provider
     at the start of the run, as at every later event."""
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = (
         process_from_sbml(str(path), name="decay")
         .as_stochastic()
@@ -379,7 +380,8 @@ def test_saved_trajectory_carries_the_sampled_path_inside_a_window(tmp_path):
     path.write_text(
         textwrap.dedent(MODEL).replace(
             'initialAmount="10"', 'initialAmount="40"'
-        )
+        ),
+        encoding="utf-8",
     )
     process = process_from_sbml(str(path), name="decay").as_stochastic()
     composite = Composite(
@@ -412,7 +414,7 @@ def test_an_assignment_only_the_stochastic_member_reads_reaches_it(tmp_path):
     from hallsim.models.forcing import StepSource
 
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = (
         process_from_sbml(str(path), name="decay")
         .as_stochastic()
@@ -447,7 +449,7 @@ def _decay_population(tmp_path, members):
     member, counts only, so the two batch lanes have nothing to disagree
     about except the draw."""
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay").as_stochastic()
     composite = Composite(
         processes={"decay": process},
@@ -546,7 +548,7 @@ def test_a_reused_scheduler_reads_reaction_rates_from_each_composite(
     from hallsim.process import write_param
 
     path = tmp_path / "decay.xml"
-    path.write_text(textwrap.dedent(MODEL))
+    path.write_text(textwrap.dedent(MODEL), encoding="utf-8")
     process = process_from_sbml(str(path), name="decay").as_stochastic()
 
     def composite_at(k):

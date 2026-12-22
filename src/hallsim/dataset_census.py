@@ -758,7 +758,7 @@ def regate(
     path = run / "rows.jsonl"
     rows = [
         json.loads(line)
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     cands = {
@@ -857,7 +857,9 @@ def regate(
                         failed,
                     )
     tmp = path.with_suffix(".jsonl.tmp")
-    tmp.write_text("".join(json.dumps(r) + "\n" for r in out))
+    tmp.write_text(
+        "".join(json.dumps(r) + "\n" for r in out), encoding="utf-8"
+    )
     tmp.replace(path)
     return len(out)
 
@@ -888,7 +890,7 @@ def reason_of(row: dict) -> str:
 def _done(rows_path: Path) -> set[tuple[str, str, str]]:
     seen = set()
     if rows_path.exists():
-        for line in rows_path.read_text().splitlines():
+        for line in rows_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
                 seen.add((r.get("route", ""), r["source"], r["accession"]))
@@ -916,7 +918,7 @@ class _Sink:
     def write(self, row: dict) -> None:
         line = json.dumps(row) + "\n"
         with self._lock:
-            with self.rows.open("a") as fh:
+            with self.rows.open("a", encoding="utf-8") as fh:
                 fh.write(line)
             self.seen.add((row["route"], row["source"], row["accession"]))
             self.n += 1
@@ -927,7 +929,7 @@ class _Sink:
     def note(self, text: str) -> None:
         log.info(text)
         with self._lock:
-            with self.progress.open("a") as fh:
+            with self.progress.open("a", encoding="utf-8") as fh:
                 fh.write(f"{time.strftime('%H:%M:%S')} {text}\n")
 
 
@@ -959,7 +961,7 @@ def run_papers(
     papers_path = run / "papers.jsonl"
     done = set()
     if papers_path.exists():
-        for line in papers_path.read_text().splitlines():
+        for line in papers_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 done.add(json.loads(line)["pubmed"])
     todo = [p for p in pubmeds if p not in done]
@@ -1014,7 +1016,7 @@ def run_papers(
                             cand, models, route="papers", resolve=resolve
                         )
                     )
-            with papers_path.open("a") as fh:
+            with papers_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record) + "\n")
             time.sleep(0.2)
     _route_marker(run, "papers").touch()
@@ -1034,13 +1036,13 @@ def run_geo(
     offset_path = run / "route.geo.offset"
     start = 0
     if offset_path.exists() and not limit:
-        start = max(int(offset_path.read_text() or 0) - 300, 0)
+        start = max(int(offset_path.read_text(encoding="utf-8") or 0) - 300, 0)
         sink.note(f"geo: resuming at {start}")
     n = 0
     for cand in iter_geo(
         organisms,
         start=start,
-        on_page=lambda off: offset_path.write_text(str(off)),
+        on_page=lambda off: offset_path.write_text(str(off), encoding="utf-8"),
     ):
         if not sink.has("geo", cand):
             sink.write(
@@ -1077,13 +1079,17 @@ def run_ebi(
         offset_path = run / f"route.ebi.{name}.offset"
         start = 0
         if offset_path.exists() and not limit:
-            start = max(int(offset_path.read_text() or 0) - 100, 0)
+            start = max(
+                int(offset_path.read_text(encoding="utf-8") or 0) - 100, 0
+            )
             sink.note(f"ebi {name}: resuming at {start}")
         n = 0
         for cand in iter_ebi(
             dom,
             start=start,
-            on_page=lambda off: offset_path.write_text(str(off)),
+            on_page=lambda off: offset_path.write_text(
+                str(off), encoding="utf-8"
+            ),
         ):
             if name == "metabolights" and not cand.accession.startswith(
                 "MTBLS"
@@ -1224,7 +1230,8 @@ def run_census(
                 "started": time.strftime("%Y-%m-%d %H:%M:%S"),
             },
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     sink = _Sink(run)
     sink.note(f"{len(models)} models with species ids; routes {list(routes)}")
@@ -1294,7 +1301,9 @@ def load_rows(run_dir):
     import pandas as pd
 
     rows = []
-    for line in (Path(run_dir) / "rows.jsonl").read_text().splitlines():
+    for line in (
+        (Path(run_dir) / "rows.jsonl").read_text(encoding="utf-8").splitlines()
+    ):
         if line.strip():
             rows.append(json.loads(line))
     df = pd.DataFrame(rows)
@@ -1364,7 +1373,7 @@ def _papers_summary(run: Path) -> dict:
         return {}
     papers = [
         json.loads(line)
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     ok = [p for p in papers if "error" not in p]
@@ -1506,7 +1515,9 @@ def write_report(run_dir) -> Path:
     run = Path(run_dir)
     df = load_rows(run)
     s = summarize(df, run)
-    (run / "summary.json").write_text(json.dumps(s, indent=2, default=str))
+    (run / "summary.json").write_text(
+        json.dumps(s, indent=2, default=str), encoding="utf-8"
+    )
     df.drop(columns=["direct_pairs", "top_models"], errors="ignore").to_csv(
         run / "census-data.csv", index=False
     )
@@ -1546,7 +1557,7 @@ def write_report(run_dir) -> Path:
 
     lines = ["# Dataset census", ""]
     cfg = (
-        json.loads((run / "config.json").read_text())
+        json.loads((run / "config.json").read_text(encoding="utf-8"))
         if (run / "config.json").exists()
         else {}
     )
@@ -1672,5 +1683,5 @@ def write_report(run_dir) -> Path:
         + (", `reader_gap.png`" if s["reader_gap"] else "")
         + (", `papers.jsonl`" if p else ""),
     ]
-    (run / "report.md").write_text("\n".join(lines) + "\n")
+    (run / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return run / "report.md"

@@ -298,7 +298,7 @@ def build_multi_hallmark_composite(
             source_descriptions=("DP14 accumulated DNA damage",),
             handle="Genomic Instability",
             reference="Banin et al. 1998, Science 281:1674–1677",
-            description="DNA damage ⊣ p53 degradation (GZ06 alpha_x).",
+            description="DNA damage -| p53 degradation (GZ06 alpha_x).",
         ),
         # Oscillating reporters read their raw species and summarize post-hoc,
         # so no integral observer accumulates, lags, or stiffens the solve.
@@ -311,11 +311,11 @@ def build_multi_hallmark_composite(
             n=(1.8,),
             target_ontology={"uniprot": "P38936"},
             target_description="p53-driven transcription summed into CDKN1A",
-            source_ontology=({"go": "GO:0006977"},),
+            source_ontology=({"go": "GO:0030330"},),
             source_descriptions=("GZ06 p53 level",),
             handle="Genomic Instability",
             reference="el-Deiry et al. 1993; Purvis et al. 2012; Shi et al. 2021",
-            description="p53 → CDKN1A (p21) edge (Geva-Zatorsky 2006 → DallePezze).",
+            description="p53 -> CDKN1A (p21) edge (Geva-Zatorsky 2006 -> DallePezze).",
         ),
     }
     # SBML processes carry no topology entries (each auto-prefixes to its own
@@ -441,7 +441,7 @@ def _add_proteostasis(processes: dict, topology: dict, dp14) -> None:
         handle="Deregulated Nutrient Sensing",
         reference="Ma & Blenis 2009, Nat Rev Mol Cell Biol 10:307–318",
         description=(
-            "mTORC1 → protein synthesis (DP14 phospho-mTORC1 drives "
+            "mTORC1 -> protein synthesis (DP14 phospho-mTORC1 drives "
             "Proctor k1)."
         ),
     )
@@ -481,7 +481,7 @@ MULTI_HALLMARK_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_mean(tau=2.0),
         description=(
-            "p21/CIP1/WAF1 — senescence and cell-cycle arrest marker. "
+            "p21/CIP1/WAF1 - senescence and cell-cycle arrest marker. "
             "DallePezze 2014 models CDKN1A as transcribed by FoxO3a in "
             "the presence of DNA damage and degraded by phospho-Akt; "
             "DP14 has no explicit p53 species, so CDKN1A here is a "
@@ -495,7 +495,7 @@ MULTI_HALLMARK_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_mean(tau=2.0),
         description=(
-            "β-galactosidase (GLB1) — the canonical senescence-associated "
+            "β-galactosidase (GLB1) - the canonical senescence-associated "
             "SA-β-gal marker; DallePezze 2014 models SA-β-gal directly, so "
             "GLB1 reads the senescence-state axis at the transcript level."
         ),
@@ -507,11 +507,11 @@ MULTI_HALLMARK_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_mean(tau=2.0),
         description=(
-            "BNIP3 — BCL2-interacting mitophagy receptor and a FoxO3 "
+            "BNIP3 - BCL2-interacting mitophagy receptor and a FoxO3 "
             "transcriptional target; reads DP14's active FoxO3a, the same "
-            "TF-activity→target mapping DDB2 uses for p53. Reports the "
-            "FoxO-driven autophagy/mitophagy arm — the mTOR→autophagy program "
-            "DP14 is built around — downstream of nutrient sensing."
+            "TF-activity->target mapping DDB2 uses for p53. Reports the "
+            "FoxO-driven autophagy/mitophagy arm - the mTOR->autophagy program "
+            "DP14 is built around - downstream of nutrient sensing."
         ),
         reference="Mammucari et al. 2007, Cell Metab 6:458–471",
     ),
@@ -521,12 +521,12 @@ MULTI_HALLMARK_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_rms_raw(tau=0.75),
         description=(
-            "Damage-specific DNA Binding Protein 2 — direct p53 "
+            "Damage-specific DNA Binding Protein 2 - direct p53 "
             "transcription target, mapped to GZ06's p53 (x). Read as the "
-            "lag-free RMS amplitude √⟨x²⟩ of the raw p53 pulse (zero-phase over "
-            "x²): under GZ06's ψ-cancellation the mean ⟨x⟩ is damage-blind "
+            "lag-free RMS amplitude sqrt<x^2> of the raw p53 pulse (zero-phase over "
+            "x^2): under GZ06's ψ-cancellation the mean <x> is damage-blind "
             "while the oscillation amplitude grows with damage. Post-hoc on the "
-            "raw trajectory — no integral state to accumulate or lag."
+            "raw trajectory - no integral state to accumulate or lag."
         ),
         reference="Hwang, Ford, Hanawalt & Chu 1999, PNAS 96:424–428",
     ),
@@ -536,11 +536,11 @@ MULTI_HALLMARK_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_rms_raw(tau=0.75),
         description=(
-            "MDM2 — the canonical p53 transcriptional target, mapped to GZ06's "
+            "MDM2 - the canonical p53 transcriptional target, mapped to GZ06's "
             "y0, which Table I defines as the 'Mdm2 precursor... representing, "
             "for example, Mdm2 mRNA'. A transcript reporter reads the "
             "transcript: y is the protein (UniProt Q00987). Read as the "
-            "lag-free RMS amplitude √⟨y0²⟩ of the raw trajectory, as DDB2 "
+            "lag-free RMS amplitude sqrt<y0^2> of the raw trajectory, as DDB2 "
             "reads p53: under GZ06's ψ-cancellation the mean of y0 is as "
             "damage-blind as the mean of x, so a mean reporter can only move "
             "by shifting the fixed point, which the fit did by damping the "
@@ -557,7 +557,7 @@ PROTEOSTASIS_REPORTERS: list[Readout] = [
         sign=+1,
         summary=zerophase_mean(tau=2.0),
         description=(
-            "HSP70 (HSPA1A) — the canonical HSF1 target induced by misfolded "
+            "HSP70 (HSPA1A) - the canonical HSF1 target induced by misfolded "
             "protein load; reads Proctor 2007's free misfolded pool MisP. "
             "The model has no chaperone arm, so this is the load the heat-"
             "shock response would answer, not the response itself."
@@ -577,7 +577,7 @@ SQSTM1_REPORTER = Readout(
     sign=+1,
     summary=zerophase_mean(tau=2.0),
     description=(
-        "p62 (SQSTM1) — induced by aggregate load through NRF2 and TFEB, "
+        "p62 (SQSTM1) - induced by aggregate load through NRF2 and TFEB, "
         "and itself the receptor that ships aggregates to autophagy. "
         "Reads the sum of Proctor 2007's aggregate pools (free, "
         "proteasome-bound, sequestered) as one path."
@@ -599,7 +599,7 @@ UBB_REPORTER = Readout(
     sign=-1,
     summary=zerophase_mean(tau=2.0),
     description=(
-        "UBB — polyubiquitin B; reads Proctor 2007's free Ub with a negative "
+        "UBB - polyubiquitin B; reads Proctor 2007's free Ub with a negative "
         "sign, the transcript answering depletion of the pool."
     ),
     reference="Ryu et al. 2007, J Biol Chem 282:36592–36602",

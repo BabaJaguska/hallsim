@@ -86,7 +86,7 @@ RULES = HEAD + """
 
 def _write(tmp_path, name, text):
     path = tmp_path / f"{name}.xml"
-    path.write_text(textwrap.dedent(text))
+    path.write_text(textwrap.dedent(text), encoding="utf-8")
     return str(path)
 
 

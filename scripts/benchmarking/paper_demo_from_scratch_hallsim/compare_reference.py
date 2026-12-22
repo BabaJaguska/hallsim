@@ -101,4 +101,4 @@ log.info(
     summary["mean_pct"],
     summary["median_pct"],
 )
-json.dump(summary, open(out_path, "w"), indent=1)
+json.dump(summary, open(out_path, "w", encoding="utf-8"), indent=1)

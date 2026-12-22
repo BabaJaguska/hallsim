@@ -510,7 +510,9 @@ def write_concordance_table(pre, post, out_dir: Path) -> None:
                 )
             )
 
-    with open(out_dir / "concordance_table.csv", "w", newline="") as fh:
+    with open(
+        out_dir / "concordance_table.csv", "w", newline="", encoding="utf-8"
+    ) as fh:
         w = csv.writer(fh)
         w.writerow(
             [
@@ -633,7 +635,9 @@ def write_reporter_table(pre, post, out_dir: Path) -> None:
                     )
                 )
 
-    with open(out_dir / "reporter_table.csv", "w", newline="") as fh:
+    with open(
+        out_dir / "reporter_table.csv", "w", newline="", encoding="utf-8"
+    ) as fh:
         w = csv.writer(fh)
         w.writerow(
             [
@@ -670,7 +674,7 @@ def write_reporter_table(pre, post, out_dir: Path) -> None:
         "measured",
         "model(oob)",
         "model(cal)",
-        "|err| oob→cal",
+        "|err| oob->cal",
     ]
     text, colors = [header], [[INK] * 6]
     for arm, tag, t, g, d, o, c in rows:
@@ -684,7 +688,7 @@ def write_reporter_table(pre, post, out_dir: Path) -> None:
                 f"{d:+.3f}",
                 f"{o:+.3f}",
                 f"{c:+.3f}",
-                f"{eo:.2f}→{ec:.2f}",
+                f"{eo:.2f}->{ec:.2f}",
             ]
         )
         colors.append(
@@ -983,7 +987,7 @@ def run_unscored(equilibrate: bool, out_dir: Path):
         stem="oob_overview",
         title="Out-of-the-box: reporter trajectories (no data)",
     )
-    print(f"\nunscored run → {out_dir.relative_to(ROOT)}/")
+    print(f"\nunscored run -> {out_dir.relative_to(ROOT)}/")
     for f in sorted(out_dir.iterdir()):
         print(f"  {f.name}")
 
@@ -1034,7 +1038,7 @@ def cmd_run(args) -> None:
 
     if not args.calibrate:
         print(
-            f"\nout-of-the-box run → outputs in {out_dir.relative_to(ROOT)}/",
+            f"\nout-of-the-box run -> outputs in {out_dir.relative_to(ROOT)}/",
             flush=True,
         )
         return
@@ -1070,11 +1074,16 @@ def cmd_run(args) -> None:
     post = problem.evaluate(history.best_params)
 
     print(format_table(pre, post, fit_arms=problem.fit_arms))
-    print("\nfitted parameters (init → fit):")
+    print("\nfitted parameters (init -> fit):")
     for k in problem.fittables:
         print(
-            f"  {k:<20}{float(init[k]):>12.5g} → "
+            f"  {k:<20}{float(init[k]):>12.5g} -> "
             f"{float(history.best_params[k]):>12.5g}"
+        )
+    if history.identifiability is not None:
+        print(f"\n{history.identifiability}")
+        (out_dir / "identifiability.txt").write_text(
+            f"{history.identifiability}\n", encoding="utf-8"
         )
 
     # ── post-fit figures (before/after + what changed inside) ──
@@ -1104,7 +1113,7 @@ def cmd_run(args) -> None:
 
     print(
         f"\nbest loss {history.best_loss:.4g} over {len(history.losses)} "
-        f"epochs → outputs in {out_dir.relative_to(ROOT)}/"
+        f"epochs -> outputs in {out_dir.relative_to(ROOT)}/"
     )
 
 
@@ -1146,7 +1155,7 @@ def cmd_score(args) -> None:
             f"no checkpoint at {ckpt}. Point --run at a calibrate run, or "
             f"run `simulate demo multi-hallmark calibrate` first."
         )
-    saved = json.loads((run_dir / "summary.json").read_text())
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     fitted = tuple(saved["params"])
     intensity = getattr(args, "rapa_intensity", None)
     problem = build_problem(
@@ -1189,14 +1198,15 @@ def cmd_score(args) -> None:
                 "equilibrate": bool(getattr(args, "equilibrate", False)),
             },
             indent=1,
-        )
+        ),
+        encoding="utf-8",
     )
     use_run(out_dir)
     fig_state_arms(args)
     fig_temporal_compare(args)
     fig_concordance(args)
     fig_temporal(args)
-    print(f"\nre-scored → {out_dir.relative_to(ROOT)}/", flush=True)
+    print(f"\nre-scored -> {out_dir.relative_to(ROOT)}/", flush=True)
 
 
 def cmd_sweep(args) -> None:
@@ -1226,7 +1236,7 @@ def cmd_sweep(args) -> None:
         f"{k.split('/')[-1]:>14}" for k in keys
     )
     print(
-        f"Severity sweep — multi_hallmark composite, "
+        f"Severity sweep - multi_hallmark composite, "
         f"{swept.n_points} arms in one batched run\n{hdr}"
     )
     print("-" * len(hdr))
@@ -1270,13 +1280,14 @@ def cmd_screen(args) -> None:
     sigma = None
     latest = ROOT / "outputs" / RUN_NAME / "latest"
     if (latest / "checkpoint.npz").exists():
-        saved = json.loads((latest / "summary.json").read_text())
+        saved = json.loads(
+            (latest / "summary.json").read_text(encoding="utf-8")
+        )
         fitted = tuple(saved["params"])
         params, _ = load_checkpoint(latest / "checkpoint.npz")
         sigma = residual_scale(
             build_problem(fitted=fitted),
             {k: jnp.asarray(v) for k, v in params.items()},
-            len(fitted),
         )
     print(
         f"[screen] {len(pool)} {getattr(args, 'pool', 'all')} candidates over "
@@ -1320,7 +1331,7 @@ def cmd_export(args) -> None:
             f"no checkpoint at {ckpt}. Point --run at a calibrate run, or "
             f"run `simulate demo multi-hallmark calibrate` first."
         )
-    saved = json.loads((run_dir / "summary.json").read_text())
+    saved = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     fitted = tuple(saved["params"])
     intensity = getattr(args, "rapa_intensity", None)
     problem = build_problem(
@@ -1341,7 +1352,7 @@ def cmd_export(args) -> None:
         for name, ref in sorted(problem.params.items())
     )
     readme = [
-        f"# Multi-hallmark composite, calibrated — run {run_dir.name}",
+        f"# Multi-hallmark composite, calibrated - run {run_dir.name}",
         "",
         "One SBML Level 3 Version 2 document per experimental arm, exported",
         "from hallsim with the run's fitted parameters. Time is in days;",
@@ -1373,17 +1384,17 @@ def cmd_export(args) -> None:
             notes=notes,
         )
         path = out / f"multi_hallmark_{cond_name}.xml"
-        path.write_text(xml)
+        path.write_text(xml, encoding="utf-8")
         readme.append(f"| `{path.name}` | {cond_name} | {sev or 'none'} |")
         print(f"wrote sbml/{path.name}", flush=True)
     readme += [
         "",
         f"Fitted parameters ({fitted_desc}): {values}.",
         "",
-        "Source: https://github.com/BabaJaguska/hallsim — "
+        "Source: https://github.com/BabaJaguska/hallsim - "
         "`simulate demo multi-hallmark export --run <run>`.",
     ]
-    (out / "README.md").write_text("\n".join(readme) + "\n")
+    (out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8")
     print(f"wrote sbml/README.md -> {out}", flush=True)
 
 

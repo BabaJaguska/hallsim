@@ -138,7 +138,7 @@ def classify_topology_edge(
             writer_name,
             path,
             "non-structural",
-            f"{writer_name}.{port} → {path}: not a namespaced path; skipped.",
+            f"{writer_name}.{port} -> {path}: not a namespaced path; skipped.",
         )
     owner_name, var = path.split("/", 1)
     owner = processes.get(owner_name)
@@ -154,7 +154,7 @@ def classify_topology_edge(
             writer_name,
             path,
             "non-structural",
-            f"{writer_name}.{port} → {path}: owner has no rule graph; skipped.",
+            f"{writer_name}.{port} -> {path}: owner has no rule graph; skipped.",
         )
     rule_targets = {t for t, _ in struct["rules"]}
     # A rate rule declares d(var)/dt, so its target is an integrated state and
@@ -166,7 +166,7 @@ def classify_topology_edge(
             writer_name,
             path,
             "review",
-            f"{writer_name}.{port} → {path}: {owner_name} computes '{var}' "
+            f"{writer_name}.{port} -> {path}: {owner_name} computes '{var}' "
             f"via an assignment rule, so an added derivative contribution is "
             f"overwritten by the rule (or double-counts). Wire to the state "
             f"'{var}' feeds, or drive a parameter instead.",
@@ -177,7 +177,7 @@ def classify_topology_edge(
             writer_name,
             path,
             "review",
-            f"{writer_name}.{port} → {path}: {owner_name} holds '{var}' as a "
+            f"{writer_name}.{port} -> {path}: {owner_name} holds '{var}' as a "
             f"boundary/constant species, so a derivative contribution to it "
             f"will not integrate. Wire to a dynamic state instead.",
             suggested_target=owner_name,
@@ -186,7 +186,7 @@ def classify_topology_edge(
         writer_name,
         path,
         "ok",
-        f"{writer_name}.{port} → {path}: writes to a dynamic state.",
+        f"{writer_name}.{port} -> {path}: writes to a dynamic state.",
     )
 
 

@@ -61,7 +61,9 @@ class Problem:
         self.model_dir, self.rtol, self.atol = model_dir, rtol, atol
         self.clock = float(BASE_STEPS_PER_DAY * refine)
         self.step_minutes = 1440.0 / self.clock
-        data = json.loads(Path(data_json).read_text())["log2_fold_change"]
+        data = json.loads(Path(data_json).read_text(encoding="utf-8"))[
+            "log2_fold_change"
+        ]
         self.data = {
             arm: np.array(
                 [

@@ -299,7 +299,10 @@ def test_cli_no_key_and_url_only_report(monkeypatch, tmp_path):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(target.read_text())["deferred_repositories"] == 1
+    assert (
+        json.loads(target.read_text(encoding="utf-8"))["deferred_repositories"]
+        == 1
+    )
     assert "linked-unverified" in result.output
 
 

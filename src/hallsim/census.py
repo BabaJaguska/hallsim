@@ -122,7 +122,7 @@ SALVAGE_MEANING = {
     "trajectory is still growing at the horizon, the rate laws are "
     "stochastic propensities)",
     "importer-work": "a legitimate SBML construct hallsim does not compile "
-    "yet — algebraic rules, a varying compartment, a delayed event, symbolic "
+    "yet - algebraic rules, a varying compartment, a delayed event, symbolic "
     "stoichiometry",
     "wrong-formalism": "a logical, constraint-based or reaction-only "
     "deposit: there is no ODE in it to integrate",
@@ -224,7 +224,7 @@ def listing_stamp() -> dict:
     path = index_path("biomodels_all")
     if not path.exists():
         return {"fetched": None, "n_sbml": None}
-    rows = json.loads(path.read_text())
+    rows = json.loads(path.read_text(encoding="utf-8"))
     return {
         "fetched": time.strftime(
             "%Y-%m-%d", time.localtime(path.stat().st_mtime)
@@ -247,12 +247,12 @@ def fetch_record(accession: str, tries: int = 3) -> dict:
 
     path = _records_dir() / f"{accession}.json"
     if path.exists() and path.stat().st_size:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     last = None
     for attempt in range(tries):
         try:
             record = biomodels_record(accession)
-            path.write_text(json.dumps(record))
+            path.write_text(json.dumps(record), encoding="utf-8")
             return record
         except Exception as exc:  # pragma: no cover - network
             last = exc
@@ -282,7 +282,7 @@ def _first_sentence(text: str, limit: int = 240) -> str:
     text = (text or "").strip()
     m = re.search(r"(.+?[.!?])(\s|$)", text)
     out = m.group(1) if m else text
-    return out if len(out) <= limit else out[: limit - 1].rstrip() + "…"
+    return out if len(out) <= limit else out[: limit - 1].rstrip() + "..."
 
 
 def _surname(name: str) -> str:
@@ -492,7 +492,7 @@ def _formalism(model) -> tuple[str, str]:
     )
     if model.getPlugin("fbc") is not None and with_law == 0:
         return "constraint-based", (
-            "SBML-fbc: flux bounds and an objective, no rate laws — solved "
+            "SBML-fbc: flux bounds and an objective, no rate laws - solved "
             "by linear programming, not integrated"
         )
     # A COBRA-style export carries no fbc package: every reaction has a
@@ -515,7 +515,7 @@ def _formalism(model) -> tuple[str, str]:
     if n_rx and bounds >= 0.5 * n_rx:
         return "constraint-based", (
             f"COBRA-style SBML: {bounds} of {n_rx} reactions carry flux "
-            "bounds as kinetic-law parameters and no rate law — solved by "
+            "bounds as kinetic-law parameters and no rate law - solved by "
             "linear programming, not integrated"
         )
     if n_rx > GENOME_SCALE_REACTIONS:
@@ -739,7 +739,7 @@ def reason_of(row: dict) -> str:
         tau = row.get("rest_tau")
         parts = []
         if res is not None and res == res:
-            parts.append(f"‖f(y0)‖/‖y0‖ = {res:.3g}")
+            parts.append(f"|f(y0)|/|y0| = {res:.3g}")
         if tau not in (None, float("inf")) and tau == tau:
             parts.append(f"rest tau {tau:.3g}")
         return "IC is not a rest state (" + ", ".join(parts) + ")"
@@ -907,7 +907,7 @@ def run_census(
     deposits_path = run / "deposits.jsonl"
     known = {}
     if deposits_path.exists():
-        for line in deposits_path.read_text().splitlines():
+        for line in deposits_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 d = json.loads(line)
                 known[d["accession"]] = d
@@ -915,7 +915,7 @@ def run_census(
     if missing:
         log.info("fetching %d deposit records", len(missing))
         fetched = fetch_deposits(missing)
-        with deposits_path.open("a") as fh:
+        with deposits_path.open("a", encoding="utf-8") as fh:
             for acc in missing:
                 fh.write(json.dumps(fetched[acc]) + "\n")
         known.update(fetched)
@@ -924,7 +924,7 @@ def run_census(
     wanted = set(accessions)
     done = set()
     if rows_path.exists():
-        for line in rows_path.read_text().splitlines():
+        for line in rows_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             prior = json.loads(line)
@@ -935,7 +935,7 @@ def run_census(
     todo = [a for a in accessions if a not in done]
     total = len(accessions)
     # One line per invocation, appended: a resumed run keeps every pass.
-    with (run / "invocations.jsonl").open("a") as fh:
+    with (run / "invocations.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(
             json.dumps(
                 {
@@ -965,7 +965,7 @@ def run_census(
     if not todo:
         return run
 
-    progress = (run / "progress.log").open("a")
+    progress = (run / "progress.log").open("a", encoding="utf-8")
     t_start = time.time()
     n = len(done)
     ctx = multiprocessing.get_context("spawn")
@@ -973,7 +973,7 @@ def run_census(
         ProcessPool(
             max_workers=workers, max_tasks=tasks_per_worker, context=ctx
         ) as pool,
-        rows_path.open("a") as out,
+        rows_path.open("a", encoding="utf-8") as out,
     ):
         futures = {}
         for acc in todo:
@@ -1028,7 +1028,7 @@ def refresh_deposits(run_dir: Path | str) -> int:
     if not dpath.exists():
         return 0
     stored = []
-    for line in dpath.read_text().splitlines():
+    for line in dpath.read_text(encoding="utf-8").splitlines():
         if line.strip():
             stored.append(json.loads(line))
     out, refreshed = [], 0
@@ -1038,7 +1038,7 @@ def refresh_deposits(run_dir: Path | str) -> int:
         ids = d.get("species_ids")
         cached = _records_dir() / f"{acc}.json"
         if cached.exists() and cached.stat().st_size:
-            d = describe(json.loads(cached.read_text()), acc)
+            d = describe(json.loads(cached.read_text(encoding="utf-8")), acc)
             refreshed += 1
         if ids is None:
             ids = cached_species_ids(acc)
@@ -1046,7 +1046,9 @@ def refresh_deposits(run_dir: Path | str) -> int:
             d["species_ids"] = ids
         out.append(d)
     tmp = dpath.with_suffix(".jsonl.tmp")
-    tmp.write_text("".join(json.dumps(d) + "\n" for d in out))
+    tmp.write_text(
+        "".join(json.dumps(d) + "\n" for d in out), encoding="utf-8"
+    )
     tmp.replace(dpath)
     return refreshed
 
@@ -1057,7 +1059,7 @@ def load_rows(run_dir: Path | str):
 
     run = Path(run_dir)
     by_accession = {}
-    for line in (run / "rows.jsonl").read_text().splitlines():
+    for line in (run / "rows.jsonl").read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
             by_accession[r["accession"]] = r
@@ -1065,7 +1067,7 @@ def load_rows(run_dir: Path | str):
     deps = {}
     dpath = run / "deposits.jsonl"
     if dpath.exists():
-        for line in dpath.read_text().splitlines():
+        for line in dpath.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 d = json.loads(line)
                 deps[d["accession"]] = d
@@ -1260,7 +1262,7 @@ def _bar_figure(
 def _md_table(headers, rows) -> str:
     def cell(x):
         s = "" if x is None else str(x)
-        return s.replace("|", "／").replace("\n", " ")
+        return s.replace("|", "/").replace("\n", " ")
 
     out = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     for r in rows:
@@ -1274,7 +1276,7 @@ GATE_QUESTION = {
     "imports": "the importer compiles it",
     "solves": "one solve gives a finite, bounded trajectory",
     "clock": "declares a time unit",
-    "annotated": "≥ 50% of species carry an ontology id",
+    "annotated": ">= 50% of species carry an ontology id",
     "at_rest": "published initial condition is a rest state",
     "clean": "nothing else flagged",
 }
@@ -1324,7 +1326,7 @@ def _text(x) -> str:
 
 
 def _pct(k, n) -> str:
-    return f"{100.0 * k / n:.0f}%" if n else "–"
+    return f"{100.0 * k / n:.0f}%" if n else "-"
 
 
 def _paragraph(s: dict, label: str, t_end: float, stamp: str) -> str:
@@ -1361,7 +1363,7 @@ def _invocations(run: Path) -> list[dict]:
         return []
     return [
         json.loads(line)
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
 
@@ -1432,7 +1434,7 @@ def write_report(
     summary = {"provenance": provenance, **summarize(df)}
     cfg = invocations[-1] if invocations else {}
     if not cfg and (run / "config.json").exists():
-        cfg = json.loads((run / "config.json").read_text())
+        cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
     t_end = cfg.get("t_end", DEFAULT_T_END)
     stamp = time.strftime("%Y-%m-%d")
     branches = summary.get("branches") or {}
@@ -1453,7 +1455,9 @@ def write_report(
     ]  # fmt: skip
     cols = [c for c in cols if c in df.columns]
     df[cols].to_csv(run / "census.csv", index=False)
-    (run / "summary.json").write_text(json.dumps(summary, indent=1))
+    (run / "summary.json").write_text(
+        json.dumps(summary, indent=1), encoding="utf-8"
+    )
 
     # --- figures ------------------------------------------------------------
     labels = [f"{g}: {GATE_QUESTION[g]}" for g, _ in summary["funnel"]]
@@ -1534,7 +1538,7 @@ def write_report(
     ]  # fmt: skip
     fails = df[df["stage"] != "pass"].sort_values(["stage_index", "accession"])
     parts = [
-        f"# Census failures — {stamp}",
+        f"# Census failures - {stamp}",
         "",
         f"{len(fails)} of {n:,} deposits stop at a gate. One row per deposit, "
         "in gate order. `about` is the first sentence of the paper's "
@@ -1547,14 +1551,14 @@ def write_report(
         for b in order:
             sub = fails[fails["branch"] == b]
             parts += [
-                f"## {BRANCH_LABEL[b]} — {len(sub)} of {branches[b]['n']:,}",
+                f"## {BRANCH_LABEL[b]} - {len(sub)} of {branches[b]['n']:,}",
                 "",
                 _md_table(fail_headers, _fail_rows(sub)),
                 "",
             ]
     else:
         parts += [_md_table(fail_headers, _fail_rows(fails))]
-    (run / "failures.md").write_text("\n".join(parts))
+    (run / "failures.md").write_text("\n".join(parts), encoding="utf-8")
 
     # --- writeup.md ----------------------------------------------------------
     fun = dict(summary["funnel"])
@@ -1574,8 +1578,8 @@ def write_report(
                 f"most curated deposits stop at is `{top_c[0]}` "
                 f"({top_c[1]}) while uncurated ones most often stop at "
                 f"`{top_u[0]}` ({top_u[1]}). A pass on an uncurated deposit "
-                f"says the file runs, not that it reproduces its paper — no "
-                f"curator has checked that — so the uncurated survivors are "
+                f"says the file runs, not that it reproduces its paper - no "
+                f"curator has checked that - so the uncurated survivors are "
                 f"the set worth a reproduction check first."
             )
         preprint = "\n\n".join(paragraphs)
@@ -1586,9 +1590,9 @@ def write_report(
         f"of them the repository's autogenerated template rather than the "
         f"curator's reproduction run, and {summary['with_data_files']} ship a "
         f"data file, which bounds how many can be checked against their own "
-        f"paper without a reviewer. The gate is mechanical — it cannot see a "
+        f"paper without a reviewer. The gate is mechanical - it cannot see a "
         f"wrong cell type or a citation that does not say what it is cited "
-        f"for — so these are upper bounds on the usable supply, not "
+        f"for - so these are upper bounds on the usable supply, not "
         f"estimates of it."
     )
 
@@ -1690,7 +1694,7 @@ def write_report(
     blog = "\n".join(
         [
             f"# How much of BioModels can a composition framework actually "
-            f"use? — {stamp}",
+            f"use? - {stamp}",
             "",
             headline
             + f" {fun['kinetic']:,} of {n:,} are kinetic models at all, "
@@ -1770,7 +1774,7 @@ def write_report(
 
     writeup = "\n".join(
         [
-            f"# BioModels census — {stamp}",
+            f"# BioModels census - {stamp}",
             "",
             f"Run directory: `{run}`. Files: `census.csv` (every column), "
             "`failures.md` (every failing deposit by name), `summary.json` "
@@ -1786,7 +1790,7 @@ def write_report(
             "",
         ]
     )
-    (run / "writeup.md").write_text(writeup)
+    (run / "writeup.md").write_text(writeup, encoding="utf-8")
     published, skipped, delta = _publish(run, summary, dest)
     return Report(run / "writeup.md", published, skipped, delta)
 

@@ -351,13 +351,13 @@ def main():
     print()
     print("What to look for in the plot:")
     print(
-        "  Top panel:    Fast oscillator x(t) — all 3 methods should show oscillations."
+        "  Top panel:    Fast oscillator x(t) - all 3 methods should show oscillations."
     )
     print(
         "                Frozen (red) may show phase/amplitude drift vs monolithic (black)."
     )
     print(
-        "  Middle panel: slow_drive(t) — the coupling variable. Frozen (red) diverges"
+        "  Middle panel: slow_drive(t) - the coupling variable. Frozen (red) diverges"
     )
     print(
         "                from reference because it integrates stale x values."

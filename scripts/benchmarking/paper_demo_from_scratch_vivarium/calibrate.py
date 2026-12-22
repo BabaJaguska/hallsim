@@ -121,7 +121,7 @@ def main(model_dir, data_json, out_json, method, max_evals, cap_s=3600.0):
         history=history,
         power_end=power(),
     )
-    Path(out_json).write_text(json.dumps(out, indent=1))
+    Path(out_json).write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(
         f"{method}: {status}; {len(history)} evaluations in {wall:.0f} s; "
         f"loss {first:.6f} -> {best['loss']:.6f}",

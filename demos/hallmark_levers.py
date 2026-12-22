@@ -53,12 +53,12 @@ PRESETS = {
 REFERENCE_PRESET = "etoposide"
 
 DOSE_WINDOWS = {
-    "days 0–2": DDIS_ETOPOSIDE_DOSE_WINDOW,
-    "days 0–7": (0.0, 7.0),
+    "days 0-2": DDIS_ETOPOSIDE_DOSE_WINDOW,
+    "days 0-7": (0.0, 7.0),
 }
 WINDOW_LABELS = {
-    "days 0–2": ("0–2", "days"),
-    "days 0–7": ("0–7", "days"),
+    "days 0-2": ("0-2", "days"),
+    "days 0-7": ("0-7", "days"),
 }
 
 PANELS = {

@@ -687,7 +687,7 @@ src/hallsim/
   hallmarks.py         — HALLMARK_INTENTS: the twelve hallmarks in ontology terms, naming no model
   gene_reporters.py    — reporters and concordance (pointwise, time-course, cross-arm), GeneExpressionDataset, GEO series and counts readers
   calibration.py       — Calibrator, CalibrationProblem, Condition, FitParam
-  identifiability.py   — structural redundancy, fittable-set screen
+  identifiability.py   — what the data determine: report, structural redundancy, fittable-set screen
   stochastic.py        — Gillespie SSA lane
   attenuation.py       — trace_path: follow a control to a reporter through the wiring
   view/                — the Dash page: levers, wiring, fit tabs

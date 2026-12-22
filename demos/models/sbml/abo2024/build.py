@@ -756,7 +756,7 @@ def main():
     for sex, label in ((0, "male"), (1, "female")):
         for exercise, suffix in (("fixed", ""), ("relative", "_relative")):
             path = HERE / f"abo2024_{label}{suffix}.xml"
-            path.write_text(build(sex, exercise))
+            path.write_text(build(sex, exercise), encoding="utf-8")
             print(path)
 
 

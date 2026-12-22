@@ -127,7 +127,7 @@ def cached_json(key: str, fetch):
         hashlib.sha1(key.encode()).hexdigest() + ".json"
     )
     if path.exists():
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     value = fetch()
     atomic_write(path, json.dumps(value).encode())
     return value
@@ -150,7 +150,7 @@ def held_index(name: str) -> list[dict] | None:
     shipped snapshot, else ``None``."""
     path = index_path(name)
     if path.exists():
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     shipped = shipped_index_path(name)
     if shipped is None:
         return None
@@ -193,7 +193,7 @@ def refresh_index(reference: str, path: str | Path) -> None:
         records = _built(getattr(importlib.import_module(module), name))
         atomic_write(path, json.dumps(records).encode())
     except Exception as exc:
-        lock.write_text(f"{time.ctime()}: {exc!r}\n")
+        lock.write_text(f"{time.ctime()}: {exc!r}\n", encoding="utf-8")
         raise
     lock.unlink(missing_ok=True)
 
@@ -249,7 +249,7 @@ def index_notice(name: str, ttl_days: float = CACHE_TTL_DAYS) -> str | None:
     lock = _refresh_lock(path)
     try:
         waiting = time.time() - lock.stat().st_mtime < REFRESH_RETRY_SECONDS
-        failure = lock.read_text().strip()
+        failure = lock.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         waiting, failure = False, ""
     shipped = shipped_index_path(name)

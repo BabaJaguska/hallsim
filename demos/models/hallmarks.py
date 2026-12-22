@@ -68,7 +68,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
                 param_name="severity",
                 floor=0.0,
                 slope=1.0,
-                description="Niche deterioration severity — scales decay of all ligands",
+                description="Niche deterioration severity - scales decay of all ligands",
             ),
         ],
     ),
@@ -98,7 +98,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
                 param_name="MDAMAGE_SA",
                 floor=1.0,
                 slope=2.0,
-                description="Damage accumulation rate scales 1x→3x with dysfunction",
+                description="Damage accumulation rate scales 1x->3x with dysfunction",
             ),
         ],
     ),
@@ -123,7 +123,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
                 param_name="GLYCOL_SA",
                 floor=1.0,
                 slope=0.5,
-                description="Glycolytic flux scales 1x→1.5x with nutrient dysregulation (ERiQ-based composites)",
+                description="Glycolytic flux scales 1x->1.5x with nutrient dysregulation (ERiQ-based composites)",
             ),
             # DP14-based composites: severity is the level a StepSource
             # ("rapamycin_drive", `forcing.drive_step`) holds DP14's mTORC1
@@ -140,7 +140,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
                     clamp=(0.05, 0.95),
                     prior=0.7,
                     prior_sigma=0.3,
-                    description="mTORC1 inhibition gain (severity=-1 → (1-gain)x the published S2448 phosphorylation rate under rapamycin)",
+                    description="mTORC1 inhibition gain (severity=-1 -> (1-gain)x the published S2448 phosphorylation rate under rapamycin)",
                 ),
                 description=(
                     "DP14 mTORC1 S2448 phosphorylation rate after the step: "
@@ -154,7 +154,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
         name="Genomic Instability",
         description=(
             "Exogenous DNA damage exposure. Drives ERiQ's damage_repair "
-            "(eta) and DP14's Irradiation exposure input — severity is the "
+            "(eta) and DP14's Irradiation exposure input - severity is the "
             "normalized exposure level (0=none, 1=full). GZ06's psi is no "
             "longer set here: it is driven by DP14's DNA_damage state "
             "through a topology edge (see multi_hallmark). The per-exposure "
@@ -174,7 +174,7 @@ HALLMARK_REGISTRY: dict[str, Handle] = {
                 param_name="eta",
                 floor=1.0,
                 slope=4.0,
-                description="Damage production rate scales 1x→5x with instability (ERiQ-based composites)",
+                description="Damage production rate scales 1x->5x with instability (ERiQ-based composites)",
             ),
             # DP14-based composites: severity is the exposure level of the
             # forcing source `forcing.drive_pulse` adds as "irradiation_pulse"

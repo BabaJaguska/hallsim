@@ -646,8 +646,8 @@ class TestFetchGeoSeries:
         self, monkeypatch, tmp_path
     ):
         gr, matrix, platform = self._fetch(monkeypatch, tmp_path)
-        assert matrix.read_text() == self.MATRIX
-        assert platform.read_text() == (
+        assert matrix.read_text(encoding="utf-8") == self.MATRIX
+        assert platform.read_text(encoding="utf-8") == (
             "ID\tgene_assignment\nP1\tNM_1 // GENE1 // a gene\n"
         )
         expr = gr.load_gene_expression(matrix, platform)
@@ -657,10 +657,10 @@ class TestFetchGeoSeries:
         self, monkeypatch, tmp_path
     ):
         gr, matrix, platform = self._fetch(monkeypatch, tmp_path)
-        sums = (tmp_path / "SHA256SUMS").read_text()
+        sums = (tmp_path / "SHA256SUMS").read_text(encoding="utf-8")
         assert "  m.txt" in sums and "  p.txt" in sums
         gr.load_gene_expression(matrix, platform)
-        matrix.write_text(self.MATRIX.replace("3.0", "4.0"))
+        matrix.write_text(self.MATRIX.replace("3.0", "4.0"), encoding="utf-8")
         with pytest.raises(ValueError, match="SHA-256"):
             gr.load_gene_expression(matrix, platform)
 
@@ -1003,10 +1003,13 @@ class TestConcordanceScope:
         matrix = tmp_path / "m.txt"
         matrix.write_text(
             '!Series_platform_id\t"GPL1"\n!series_matrix_table_begin\n'
-            '"ID_REF"\t"GSM1"\nP1\t3.0\n!series_matrix_table_end\n'
+            '"ID_REF"\t"GSM1"\nP1\t3.0\n!series_matrix_table_end\n',
+            encoding="utf-8",
         )
         platform = tmp_path / "p.txt"
-        platform.write_text("ID\tgene_assignment\nQ1\tNM_1 // GENE1 // g\n")
+        platform.write_text(
+            "ID\tgene_assignment\nQ1\tNM_1 // GENE1 // g\n", encoding="utf-8"
+        )
         with pytest.raises(ValueError, match="none of 1 probes"):
             gr.load_gene_expression(matrix, platform)
 
@@ -1056,11 +1059,12 @@ def test_a_numeric_probe_id_still_joins_to_its_gene(tmp_path):
     matrix.write_text(
         '!Series_platform_id\t"GPL1"\n!series_matrix_table_begin\n'
         '"ID_REF"\t"GSM1"\t"GSM2"\n1007\t3.0\t4.0\n1053\t5.0\t6.0\n'
-        "!series_matrix_table_end\n"
+        "!series_matrix_table_end\n",
+        encoding="utf-8",
     )
     platform = tmp_path / "p.txt"
     platform.write_text(
-        "ID\tGene Symbol\n1007\tDDR1\n1053\tRFC2\n",
+        "ID\tGene Symbol\n1007\tDDR1\n1053\tRFC2\n", encoding="utf-8"
     )
     expr = load_gene_expression(matrix, platform)
     assert list(expr.index) == ["DDR1", "RFC2"]

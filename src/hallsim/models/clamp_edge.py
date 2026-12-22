@@ -143,7 +143,7 @@ def place_clamp_rate(
             float("inf"),
             0.0,
             True,
-            "no flux at the setpoint — the model already holds this level; "
+            "no flux at the setpoint - the model already holds this level; "
             "a clamp changes nothing",
         )
     k = v / (rel_error * L)

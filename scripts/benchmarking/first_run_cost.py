@@ -67,7 +67,7 @@ METHODS = {
 grouping, method, step_h = sys.argv[1], sys.argv[2], float(sys.argv[3])
 validate = len(sys.argv) > 4 and sys.argv[4] == "validate"
 
-summary = json.load(open(RUN))
+summary = json.load(open(RUN, encoding="utf-8"))
 fitted = {
     f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
     for name, p in summary["params"].items()

@@ -96,8 +96,8 @@ def _study(maf_text=MAF, samples_text=SAMPLES):
 
 @pytest.fixture
 def study(tmp_path):
-    (tmp_path / "m_study_v2_maf.tsv").write_text(MAF)
-    (tmp_path / "s_study.txt").write_text(SAMPLES)
+    (tmp_path / "m_study_v2_maf.tsv").write_text(MAF, encoding="utf-8")
+    (tmp_path / "s_study.txt").write_text(SAMPLES, encoding="utf-8")
     return tmp_path
 
 
@@ -285,7 +285,7 @@ FAKE_CHEBI = {
 @pytest.fixture
 def mwtab_file(tmp_path):
     path = tmp_path / "ST000999.mwtab.txt"
-    path.write_text(MWTAB_TEXT)
+    path.write_text(MWTAB_TEXT, encoding="utf-8")
     return path
 
 
@@ -418,7 +418,8 @@ def test_an_nmr_study_keeps_its_table_under_another_block(
 ):
     path = tmp_path / "ST000998.mwtab.txt"
     path.write_text(
-        MWTAB_TEXT.replace("MS_METABOLITE_DATA", "NMR_METABOLITE_DATA")
+        MWTAB_TEXT.replace("MS_METABOLITE_DATA", "NMR_METABOLITE_DATA"),
+        encoding="utf-8",
     )
     table = metabolites.read_mwtab(path)
     assert table.features == 4 and table.keyed == 3

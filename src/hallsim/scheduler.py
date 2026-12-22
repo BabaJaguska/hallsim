@@ -959,7 +959,7 @@ class Scheduler:
                 "coupling_mode='interpolated'. Strang's reverse pass "
                 "needs each prior group's interpolant over the second "
                 "half-step, but that interpolant has not been produced "
-                "yet — the group runs after, not before. Use "
+                "yet - the group runs after, not before. Use "
                 "splitting='lie' with coupling_mode='interpolated' "
                 "(O(macro_dt^p) splitting error), or splitting='strang' "
                 "with coupling_mode='frozen' (O(macro_dt^2))."
@@ -1167,7 +1167,7 @@ class Scheduler:
             if conflicting:
                 raise TypeError(
                     f"run() got {conflicting} alongside a RunPlan, which "
-                    "already fixes them. Build a new plan instead — the "
+                    "already fixes them. Build a new plan instead - the "
                     "resolution they feed (solver routing, save grid, "
                     "discontinuity times) is what a plan *is*."
                 )
@@ -1178,7 +1178,7 @@ class Scheduler:
             raise TypeError(
                 "run() got params_from= without a RunPlan. It substitutes "
                 "values into a plan's resolution; without a plan there is no "
-                "resolution to reuse — pass the composite itself."
+                "resolution to reuse - pass the composite itself."
             )
         if t_span is None:
             raise TypeError("run() requires t_span unless given a RunPlan")
@@ -1251,7 +1251,7 @@ class Scheduler:
             log.error(
                 "group %r did not solve: %s on the explicit solver (%s of %s "
                 "steps rejected), so the solution blows up in finite time "
-                "— last finite saved time %s. Not re-running on %s, which "
+                "- last finite saved time %s. Not re-running on %s, which "
                 "can step across a singularity and return a finite "
                 "trajectory that means nothing; read result.ys up to that "
                 "time for the state that diverges.",
@@ -1510,7 +1510,7 @@ class Scheduler:
                 f"A batched start of shape {tuple(state.shape)} is not "
                 "supported with: " + "; ".join(blockers) + ". "
                 "Run unbatched, drop the blocking feature, or vmap "
-                "Scheduler.run from outside — over the seed as well as the "
+                "Scheduler.run from outside - over the seed as well as the "
                 "start when a process is stochastic, or every member draws "
                 "the same noise."
             )
@@ -1734,7 +1734,7 @@ class Scheduler:
             got = params_from.structural_fingerprint()
             if got != want:
                 raise ValueError(
-                    "params_from= must match the plan's structure — only "
+                    "params_from= must match the plan's structure - only "
                     "parameter values may differ. "
                     + _fingerprint_difference(want, got)
                     + " Build a plan for this composite instead."
@@ -3519,7 +3519,7 @@ class Scheduler:
             return period, (
                 f"group [{group}] has a mode of period {period:.4g} whose "
                 f"amplitude changes by a factor {math.exp(lam.real * period):.3g} "
-                f"each period (eigenvalue {lam.real:.4g} ± "
+                f"each period (eigenvalue {lam.real:.4g} +/- "
                 f"{abs(lam.imag):.4g}i at the start state)"
             )
 
@@ -3723,7 +3723,7 @@ class Scheduler:
                 "cannot measure group stiffness under tracing (grad/jvp/vmap) "
                 "with a cold cache; using the implicit solver %s for all "
                 "groups. That is correct either way, but a non-stiff group "
-                "pays for it — call warm_up() once eagerly before "
+                "pays for it - call warm_up() once eagerly before "
                 "differentiating so the per-group verdict is resolved outside "
                 "the trace (CalibrationProblem.fit does this for you).",
                 type(self.implicit_solver).__name__,
@@ -4039,7 +4039,7 @@ class Scheduler:
             max_delta_key = keys[max_idx]
             any_nan = bool(jnp.isnan(final_vec).any())
             log.info(
-                f"  [{group_name}] [{t0:.1f} → {t1:.1f}]: "
+                f"  [{group_name}] [{t0:.1f} -> {t1:.1f}]: "
                 f"{int(n_steps_s)} steps ({int(n_rej_s)} rej) | "
                 f"result={result} | "
                 f"max Δ: {max_delta_key}={max_delta:.4g}"
@@ -4123,24 +4123,24 @@ class Scheduler:
             idx, mag, nonfinite = _worst_state(value)
             idx = int(idx)
             kind = (
-                f"{STEP_COLLAPSE} — nearly every step was rejected, so the "
+                f"{STEP_COLLAPSE} - nearly every step was rejected, so the "
                 "solution blows up in finite time (a pole in a rate law, a "
                 "runaway feedback); find the state that diverges, no solver "
                 "setting integrates past it"
                 if bool(collapsed[i])
                 else (
-                    "max_steps_reached — the stiff solve ran out of steps; "
-                    "raise Scheduler(max_steps=…) or reduce the group's stiffness"
+                    "max_steps_reached - the stiff solve ran out of steps; "
+                    "raise Scheduler(max_steps=...) or reduce the group's stiffness"
                     if bool(
                         jnp.any(st["result"] == dfx.RESULTS.max_steps_reached)
                     )
-                    else "stiff/implicit-Newton divergence — the state got too "
+                    else "stiff/implicit-Newton divergence - the state got too "
                     "stiff for the implicit step (a fast mode; find the parameter "
                     "driving it)"
                 )
             )
             log.error(
-                "Scheduler SOLVE FAILED — group=%r solver=%s stiff=%s: %s. "
+                "Scheduler SOLVE FAILED - group=%r solver=%s stiff=%s: %s. "
                 "worst state=%s (|y|=%.3g)  any_nonfinite=%s",
                 g,
                 type(integ.solver).__name__,
@@ -4169,12 +4169,12 @@ class Scheduler:
             f"stiff={bool(integ.stiff)})"
         )
         return (
-            f"{head} — inspect result.ok / result.stats['diagnosis'] "
+            f"{head} - inspect result.ok / result.stats['diagnosis'] "
             "(run with throw=False) for the RESULTS kind and worst state.",
             f"{head}: {STEP_COLLAPSE}, nearly every step was rejected. The "
             "solution blows up in finite time at these parameter values (a "
             "pole in a rate law, a runaway feedback), which no solver "
-            "integrates past — run with throw=False and read the saved "
+            "integrates past - run with throw=False and read the saved "
             "trajectory for the state that diverges.",
         )
 

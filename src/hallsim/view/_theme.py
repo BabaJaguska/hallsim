@@ -60,4 +60,4 @@ def rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-CSS = (Path(__file__).parent / "hallsim.css").read_text()
+CSS = (Path(__file__).parent / "hallsim.css").read_text(encoding="utf-8")

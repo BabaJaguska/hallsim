@@ -11,7 +11,7 @@ def test_a_modeldb_ode_is_triaged_through_the_xpp_importer(
     tmp_path, monkeypatch
 ):
     ode = tmp_path / "toy.ode"
-    ode.write_text(ODE)
+    ode.write_text(ODE, encoding="utf-8")
     asked = []
     monkeypatch.setattr(
         search_models,
@@ -29,7 +29,7 @@ def test_a_modeldb_ode_is_triaged_through_the_xpp_importer(
 
 def test_a_local_ode_file_takes_the_same_route(tmp_path):
     ode = tmp_path / "toy.ode"
-    ode.write_text(ODE)
+    ode.write_text(ODE, encoding="utf-8")
     v = intake.screen_model(str(ode))
     assert v.name == str(ode) and v.n_species == 2
 
@@ -62,7 +62,7 @@ def test_a_fetched_sbml_goes_through_the_sbml_gate_under_its_hit_name(
     tmp_path, monkeypatch
 ):
     sbml = tmp_path / "m.xml"
-    sbml.write_text("<sbml/>")
+    sbml.write_text("<sbml/>", encoding="utf-8")
     monkeypatch.setattr(search_models, "model_files", lambda *a: [sbml])
     given = {}
     monkeypatch.setattr(
@@ -100,7 +100,7 @@ def test_a_fetch_that_fails_is_unscreenable(monkeypatch):
 
 def test_a_deposit_is_written_as_a_path_an_id_or_a_repository_hit(tmp_path):
     ode = tmp_path / "toy.ode"
-    ode.write_text(ODE)
+    ode.write_text(ODE, encoding="utf-8")
     assert intake.parse_deposit("42") == (42, "biomodels")
     assert intake.parse_deposit("BIOMD0000000042") == (
         "BIOMD0000000042",
@@ -119,7 +119,7 @@ def test_models_are_imported_under_names_that_stay_apart(tmp_path):
     for folder in ("first", "second", "third"):
         (tmp_path / folder).mkdir()
         paths.append(tmp_path / folder / "toy.ode")
-        paths[-1].write_text(ODE)
+        paths[-1].write_text(ODE, encoding="utf-8")
     composites = intake.import_models([str(p) for p in paths])
     assert list(composites) == ["toy", "toy_2", "toy_3"]
     overlap, validation = check_composition(**composites)
@@ -132,7 +132,7 @@ def test_a_repository_hit_is_imported_through_its_fetcher(
     tmp_path, monkeypatch
 ):
     ode = tmp_path / "toy.ode"
-    ode.write_text(ODE)
+    ode.write_text(ODE, encoding="utf-8")
     asked = []
     monkeypatch.setattr(
         search_models,

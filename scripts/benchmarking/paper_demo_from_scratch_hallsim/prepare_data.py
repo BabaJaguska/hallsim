@@ -32,7 +32,7 @@ BASELINE = "ETOPOSIDE_D00"
 def sample_groups(series_matrix_path):
     """``{ARM_Dnn: [GSM, ...]}`` from the series matrix's sample titles."""
     header = {}
-    with open(series_matrix_path) as fh:
+    with open(series_matrix_path, encoding="utf-8") as fh:
         for line in fh:
             if line.startswith(("!Sample_title", "!Sample_geo_accession")):
                 key, *cells = line.rstrip("\n").split("\t")
@@ -78,7 +78,9 @@ if __name__ == "__main__":
         {k: v for k, v in dataset.sample_groups.items() if "ETOPOSIDE" in k},
     )
     mine = deltas(dataset)
-    theirs = json.loads(Path(sys.argv[2]).read_text())["log2_fold_change"]
+    theirs = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))[
+        "log2_fold_change"
+    ]
     worst = 0.0
     out = {}
     for arm in mine:
@@ -100,6 +102,6 @@ if __name__ == "__main__":
     log.info("largest |difference| over the 24 values: %.3e", worst)
     json.dump(
         {"log2_fold_change": out, "max_abs_diff": worst},
-        open(sys.argv[3], "w"),
+        open(sys.argv[3], "w", encoding="utf-8"),
         indent=1,
     )

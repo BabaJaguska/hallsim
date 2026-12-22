@@ -29,7 +29,7 @@ def _ev(expr, **vars):
 
 def _write(tmp_path, text, name="model.ode"):
     p = tmp_path / name
-    p.write_text(text)
+    p.write_text(text, encoding="utf-8")
     return str(p)
 
 

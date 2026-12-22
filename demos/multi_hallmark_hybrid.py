@@ -778,19 +778,21 @@ def _mean_abs_amp_err(neural, mech):
 
 
 def write_provenance(prov):
-    (OUT / "provenance.json").write_text(json.dumps(prov, indent=2))
+    (OUT / "provenance.json").write_text(
+        json.dumps(prov, indent=2), encoding="utf-8"
+    )
     r = prov["recovery"]
     md = [
-        "# Hybrid composite — run provenance\n",
+        "# Hybrid composite - run provenance\n",
         f"_{prov['timestamp']}_\n",
         "## What this run did\n",
-        "Recovered the Geva-Zatorsky 2006 p53–Mdm2 oscillator as an "
+        "Recovered the Geva-Zatorsky 2006 p53-Mdm2 oscillator as an "
         "(α_x, α_y)-conditioned NeuralODE, swapped it into the multi-hallmark "
         "composite, and checked bifurcation capture, DDB2 reproduction, and "
         "end-to-end gradient flow.\n",
         "## Recovery (amplitude error)\n",
-        "Two different numbers. The **sweeps** are the figure's curves — "
-        "α_y at the deposit's α_x, α_x at the held α_y — and they interleave "
+        "Two different numbers. The **sweeps** are the figure's curves - "
+        "α_y at the deposit's α_x, α_x at the held α_y - and they interleave "
         "training points, so they measure shape recovery, not "
         "generalization. The **off-grid** number is the generalization one: "
         f"{r['held_out_deriv']['n_points']} (α_x, α_y) points, every one "
@@ -818,7 +820,7 @@ def write_provenance(prov):
             f"{prov['bifurcation']['shoot']['ay'][i]:.3f} |"
         )
     md += [
-        f"\nα_x-Hopf (at the held α_y={ALPHA_Y_HELD:g}) — the axis the "
+        f"\nα_x-Hopf (at the held α_y={ALPHA_Y_HELD:g}) - the axis the "
         "composite drives:\n",
         "| α_x | mech | deriv | +shooting |",
         "|---|---|---|---|",
@@ -832,15 +834,15 @@ def write_provenance(prov):
     md.append("\n## Multi-hallmark DDB2 vs severity (shooting block)\n")
     for k, fr in prov["ddb2"].items():
         md.append(
-            f"\n**α_y={fr['alpha_y']:g} — {fr['regime']}**  "
-            f"(∂DDB2/∂severity: autodiff={fr['grad_autodiff']:+.5f}, "
+            f"\n**α_y={fr['alpha_y']:g} - {fr['regime']}**  "
+            f"(dDDB2/dseverity: autodiff={fr['grad_autodiff']:+.5f}, "
             f"finite-diff={fr['grad_finite_diff']:+.5f})\n"
         )
         md.append("| severity | mechanistic | hybrid | |Δ| |")
         md.append("|---|---|---|---|")
         for s, m, h in zip(fr["severities"], fr["mech"], fr["hybrid"]):
             md.append(f"| {s} | {m:.4f} | {h:.4f} | {abs(m - h):.4f} |")
-    (OUT / "provenance.md").write_text("\n".join(md) + "\n")
+    (OUT / "provenance.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     log.info("wrote provenance.json/.md")
 
 
@@ -868,7 +870,7 @@ def _load_curves():
     Read off the provenance record rather than re-solved: the sweep is ~30
     sequential composite runs and nothing about it changes when a figure does.
     """
-    rec = json.loads((OUT / "provenance.json").read_text())
+    rec = json.loads((OUT / "provenance.json").read_text(encoding="utf-8"))
     stage = "shoot" if rec["kept_block"] == "shooting-refined" else "deriv"
     return {
         "mech": rec["bifurcation"]["mech"]["ay"],
@@ -877,7 +879,7 @@ def _load_curves():
 
 
 def _load_flag():
-    with open(OUT / "provenance.json") as f:
+    with open(OUT / "provenance.json", encoding="utf-8") as f:
         return json.load(f)["ddb2"]
 
 
@@ -1069,7 +1071,7 @@ def main():
         return
 
     if mode == "figures":
-        rec = json.loads((OUT / "provenance.json").read_text())
+        rec = json.loads((OUT / "provenance.json").read_text(encoding="utf-8"))
         b = rec["bifurcation"]
         bifurcation_figure(b["mech"], b["deriv"], b["shoot"])
         best_name = rec["kept_block"]
@@ -1149,10 +1151,10 @@ def main():
     for k, fr in flag.items():
         print(
             f"α_y={fr['alpha_y']:g} [{fr['regime']}]: "
-            f"∂DDB2/∂sev={fr['grad_autodiff']:+.5f}"
+            f"dDDB2/dsev={fr['grad_autodiff']:+.5f}"
         )
     print(
-        f"outputs → {OUT.relative_to(ROOT)}/ "
+        f"outputs -> {OUT.relative_to(ROOT)}/ "
         "(bifurcation_recovery, ddb2_severity, provenance.md)"
     )
 

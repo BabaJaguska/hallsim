@@ -27,7 +27,7 @@ RUN = "outputs/multi_hallmark_calibrate/2026-12-09_17-00-19/summary.json"
 SPAN = (0.0, 14.0)
 SAVE_DT = 1.0 / 240.0
 
-summary = json.load(open(RUN))
+summary = json.load(open(RUN, encoding="utf-8"))
 fitted = {
     f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
     for name, p in summary["params"].items()

@@ -67,7 +67,7 @@ def test_an_index_past_its_time_answers_without_building(started, caplog):
     """The copy held is the answer; the rebuild is started once however
     many searches ask in the meantime, and each is told."""
     path = fetch.index_path("y")
-    path.write_text(json.dumps([{"id": 2}]))
+    path.write_text(json.dumps([{"id": 2}]), encoding="utf-8")
     _aged(path, 40)
     made = time.strftime("%Y-%m-%d", time.localtime(path.stat().st_mtime))
     assert (
@@ -91,7 +91,9 @@ def test_a_shipped_snapshot_answers_before_anything_is_cached(
     snapshots = tmp_path / "snapshots"
     snapshots.mkdir()
     for date, ident in (("2026-01-01", 3), ("2026-06-01", 4)):
-        with gzip.open(snapshots / f"z_{date}.json.gz", "wt") as fh:
+        with gzip.open(
+            snapshots / f"z_{date}.json.gz", "wt", encoding="utf-8"
+        ) as fh:
             json.dump([{"id": ident}], fh)
     assert fetch.cached_index("z", _down) == [{"id": 4}]
     assert len(started) == 1 and not fetch.index_path("z").exists()
@@ -102,13 +104,13 @@ def test_a_shipped_snapshot_answers_before_anything_is_cached(
 
 def test_a_background_rebuild_replaces_the_copy_and_frees_its_lock(started):
     path = fetch.index_path("w")
-    path.write_text(json.dumps([{"id": 9}]))
+    path.write_text(json.dumps([{"id": 9}]), encoding="utf-8")
     _aged(path, 40)
     fetch.cached_index("w", _one)
     lock = path.with_suffix(".refreshing")
     assert lock.exists()
     fetch.refresh_index(*started[0][-2:])
-    assert json.loads(path.read_text()) == [{"id": 1}]
+    assert json.loads(path.read_text(encoding="utf-8")) == [{"id": 1}]
     assert not lock.exists()
     assert fetch.cached_index("w", _down) == [{"id": 1}]
     assert len(started) == 1
@@ -118,13 +120,13 @@ def test_a_failed_background_rebuild_holds_off_the_next(started):
     """The reason stays in the lock, and a repository that is down is not
     asked again by every search."""
     path = fetch.index_path("v")
-    path.write_text(json.dumps([{"id": 5}]))
+    path.write_text(json.dumps([{"id": 5}]), encoding="utf-8")
     _aged(path, 40)
     fetch.cached_index("v", _down)
     with pytest.raises(OSError):
         fetch.refresh_index(*started[0][-2:])
     lock = path.with_suffix(".refreshing")
-    assert "down" in lock.read_text()
+    assert "down" in lock.read_text(encoding="utf-8")
     assert fetch.cached_index("v", _down) == [{"id": 5}]
     assert len(started) == 1
     assert "its last rebuild failed" in fetch.index_notice("v")
@@ -135,7 +137,7 @@ def test_a_failed_background_rebuild_holds_off_the_next(started):
 
 def test_a_forced_rebuild_that_fails_falls_back_on_the_copy_held(started):
     path = fetch.index_path("u")
-    path.write_text(json.dumps([{"id": 6}]))
+    path.write_text(json.dumps([{"id": 6}]), encoding="utf-8")
     assert fetch.cached_index("u", _down, refresh=True) == [{"id": 6}]
     assert fetch.cached_index("u", _one, refresh=True) == [{"id": 1}]
     assert started == []

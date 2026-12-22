@@ -910,7 +910,7 @@ def gds_subsets(
             )
 
     with urllib.request.urlopen(url, timeout=timeout) as resp:
-        with gzip.open(resp, "rt", errors="replace") as fh:
+        with gzip.open(resp, "rt", errors="replace", encoding="utf-8") as fh:
             for line in fh:
                 if line.startswith("!dataset_table_begin"):
                     break
@@ -2746,7 +2746,7 @@ def platform_head(
     _, soft_url = geo_series_urls(accession)
     lines: list[str] = []
     with urllib.request.urlopen(soft_url, timeout=timeout) as resp:
-        with gzip.open(resp, "rt", errors="replace") as fh:
+        with gzip.open(resp, "rt", errors="replace", encoding="utf-8") as fh:
             inside = False
             for line in fh:
                 if line.startswith("!platform_table_begin"):

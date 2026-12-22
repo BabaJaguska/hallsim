@@ -351,7 +351,7 @@ def make_figure(repeat, sweep, routing, batch, cfg, path):
     ax = axes[1, 1]
     keys_ = list(routing)
     vals = [routing[k][0] for k in keys_]
-    labels = [f"{k}\n{routing[k][2]} · {routing[k][1]:,} steps" for k in keys_]
+    labels = [f"{k}\n{routing[k][2]} | {routing[k][1]:,} steps" for k in keys_]
     _bars(
         ax,
         labels,
@@ -415,7 +415,7 @@ def main():
     logging.getLogger("hallsim").setLevel(logging.ERROR)
     cfg = dict(DEFAULTS)
     if len(sys.argv) > 1:
-        with open(sys.argv[1]) as f:
+        with open(sys.argv[1], encoding="utf-8") as f:
             cfg.update(json.load(f))
 
     comp = build_eriq_composite(validate=False, semantic_validation=False)

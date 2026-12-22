@@ -77,7 +77,7 @@ def test_copasi_fitting_experiments_are_read_by_copasi(tmp_path, monkeypatch):
         "time course",
     )
     assert exp.n_rows == 4
-    (tmp_path / "junk.cps").write_text("<not xml")
+    (tmp_path / "junk.cps").write_text("<not xml", encoding="utf-8")
     assert attached.copasi_experiments(tmp_path / "junk.cps") == ()
 
 
@@ -89,10 +89,11 @@ def test_a_deposits_own_tables_become_a_candidate(tmp_path, monkeypatch):
             if name == "data.csv":
                 path.write_text(
                     "Time (h),Treatment,value\n0,ctrl,1\n6,ctrl,2\n24,ctrl,3\n"
-                    "0,drug,1\n6,drug,4\n24,drug,9\n"
+                    "0,drug,1\n6,drug,4\n24,drug,9\n",
+                    encoding="utf-8",
                 )
             elif name == "model.cps":
-                path.write_text("a copasi file")
+                path.write_text("a copasi file", encoding="utf-8")
             else:
                 continue
             out.append(path)
@@ -139,7 +140,7 @@ def test_a_deposit_without_copasi_bindings_still_reads_its_tables(
 ):
     def fake_download(accession, timeout=60.0, names=None, **_):
         path = tmp_path / "data.csv"
-        path.write_text("t,x\n0,1\n1,2\n2,3\n")
+        path.write_text("t,x\n0,1\n1,2\n2,3\n", encoding="utf-8")
         return [path]
 
     def no_bindings(path):

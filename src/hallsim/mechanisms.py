@@ -90,7 +90,7 @@ class Mechanism:
         who = (
             " + ".join(self.members)
             if self.members
-            else f"{self.source} → {self.target}"
+            else f"{self.source} -> {self.target}"
         )
         cite = f" (PMID {self.pmid})" if self.pmid else ""
         return (
@@ -149,7 +149,7 @@ def families_of() -> dict[str, frozenset]:
         )
         _FAMILIES = {}
         return _FAMILIES
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         ns, name, _rel, pns, parent = (line.split(",") + [""] * 5)[:5]
         if pns != "FPLX":
             continue

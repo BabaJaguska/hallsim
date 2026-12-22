@@ -247,7 +247,7 @@ def _reactionless_formalism(model) -> tuple[str, str]:
         )
     return (
         "no-reactions",
-        "parsed, but declares no reactions and no qual or fbc package — "
+        "parsed, but declares no reactions and no qual or fbc package - "
         "not a rate-law model",
     )
 
@@ -335,7 +335,7 @@ def species_roles(
                     "no-rate-laws",
                     n_species=model.getNumSpecies(),
                     n_reactions=n_rx,
-                    note=f"{n_rx} reactions, none with a kinetic law — a "
+                    note=f"{n_rx} reactions, none with a kinetic law - a "
                     f"drawn pathway map, not an integrable model",
                 )
             )

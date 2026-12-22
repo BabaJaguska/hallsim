@@ -9,7 +9,6 @@ from hallsim.reporter_wiring import (
     classify_reporter,
     recommend_reporters,
     resolve_ontology,
-    store_ontology_map,
     _human_symbol,
 )
 
@@ -97,9 +96,8 @@ def test_multi_hallmark_reporter_verdicts(composite):
         "tf-target-absent",
         "unannotated",
     }
-    ontmap = store_ontology_map(composite)
     status = {
-        r.key: classify_reporter(r, composite, ontmap).status
+        r.key: classify_reporter(r, composite).status
         for r in MULTI_HALLMARK_REPORTERS
     }
     # Central: every demo reporter classifies to a known status.
@@ -270,7 +268,7 @@ def test_the_shipped_chebi_table_is_what_the_join_assumes():
         / "chebi_skeleton.tsv.gz"
     )
     assert path.exists(), "the vendored ChEBI skeleton table is missing"
-    with gzip.open(path, "rt", newline="") as fh:
+    with gzip.open(path, "rt", newline="", encoding="utf-8") as fh:
         table = {
             r["chebi_id"]: r["skeleton"]
             for r in csv.DictReader(fh, delimiter="\t")
@@ -295,7 +293,7 @@ def test_a_real_deposit_joins_a_real_panel_by_skeleton():
     """The case that found this: a hepatic methionine deposit against the
     Metabolomics Workbench panel whose ids are its stereoisomers."""
     from hallsim.composite import single_process_composite
-    from hallsim.gene_reporters import derive_readouts
+    from hallsim.gene_reporters import Provenance, derive_readouts
     from hallsim.metabolites import MetaboliteDataset
     from hallsim.sbml_import import process_from_sbml
 
@@ -303,6 +301,10 @@ def test_a_real_deposit_joins_a_real_panel_by_skeleton():
         process_from_sbml("BIOMD0000000698", name="met"), "met"
     )
     data = MetaboliteDataset.from_workbench("ST000058")
-    got = derive_readouts(comp, data)
-    assert got, "no readout derived from a panel that measures methionine"
+    # The deposit says each species is a version of its ChEBI entry, which is
+    # no identity, so the join is the caller's to accept.
+    assert derive_readouts(comp, data) == []
+    got = derive_readouts(comp, data, accept=("isVersionOf",))
+    assert got, "no readout from a panel that measures methionine"
+    assert {r.provenance for r in got} == {Provenance.SUPPLIED}
     assert any(r.key in set(data.measured) for r in got)

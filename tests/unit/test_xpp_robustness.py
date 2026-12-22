@@ -53,7 +53,7 @@ class TestPercentLines:
         """`%` opens XPPAUT's array block only when followed by `[`. Three
         ModelDB entries were unreadable because a title line began with it."""
         f = tmp_path / "m.ode"
-        f.write_text(MINIMAL)
+        f.write_text(MINIMAL, encoding="utf-8")
         proc = process_from_xpp(str(f), name="m")
         assert set(proc.ports_schema()) == {"x", "y"}
 
@@ -61,7 +61,9 @@ class TestPercentLines:
         """`%[1..10]` is the real construct and is not supported; it must not
         be silently swallowed as a comment."""
         f = tmp_path / "m.ode"
-        f.write_text(MINIMAL.replace("% Spike", "%[1..10]\n% Spike"))
+        f.write_text(
+            MINIMAL.replace("% Spike", "%[1..10]\n% Spike"), encoding="utf-8"
+        )
         with pytest.raises(Exception):
             process_from_xpp(str(f), name="m")
 
@@ -72,13 +74,15 @@ class TestKeywordSynonyms:
     )
     def test_parameter_keyword_forms(self, tmp_path, param_kw):
         f = tmp_path / "m.ode"
-        f.write_text(MINIMAL.replace("params ", f"{param_kw} "))
+        f.write_text(
+            MINIMAL.replace("params ", f"{param_kw} "), encoding="utf-8"
+        )
         assert process_from_xpp(str(f), name="m").ports_schema()
 
     @pytest.mark.parametrize("init_kw", ["i", "ini", "init", "initial"])
     def test_init_keyword_forms(self, tmp_path, init_kw):
         f = tmp_path / "m.ode"
-        f.write_text(MINIMAL.replace("ini ", f"{init_kw} "))
+        f.write_text(MINIMAL.replace("ini ", f"{init_kw} "), encoding="utf-8")
         assert process_from_xpp(str(f), name="m").ports_schema()
 
 

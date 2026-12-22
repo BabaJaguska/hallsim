@@ -64,7 +64,7 @@ class ScreenVerdict:
         parts.append(
             f"{self.n_species} species, {self.n_parameters} params, "
             f"annot {'n/a' if cov != cov else format(cov, '.0%')}, "
-            f"‖f(y0)‖/‖y0‖ {self.rest_residual:.3g}"
+            f"|f(y0)|/|y0| {self.rest_residual:.3g}"
         )
         if self.blockers:
             parts.append("blockers: " + "; ".join(self.blockers))
@@ -324,7 +324,7 @@ class ReporterRank:
         pairs = "; ".join(
             f"{a} == {r:.4g}*{b}" for a, b, r in self.proportional
         )
-        return f"{head} — proportional: {pairs}"
+        return f"{head} - proportional: {pairs}"
 
 
 def reporter_rank(
@@ -624,8 +624,8 @@ def screen_process(
                 flags.append(
                     "set to exactly zero in the deposit: "
                     + ", ".join(p.id for p in zeros[:12])
-                    + (", …" if len(zeros) > 12 else "")
-                    + " — a term at zero was put there by someone, and a "
+                    + (", ..." if len(zeros) > 12 else "")
+                    + " - a term at zero was put there by someone, and a "
                     "relative handle on one cannot move it"
                 )
             if deposit.constraints:
@@ -654,7 +654,7 @@ def screen_process(
             if span > PLAUSIBLE_PROTOCOL_SECONDS:
                 flags.append(
                     f"clock likely wrong: the protocol ends "
-                    f"{duration_text(span)} after t=0 — {text}"
+                    f"{duration_text(span)} after t=0 - {text}"
                 )
             else:
                 flags.append(text)
@@ -665,7 +665,7 @@ def screen_process(
             )
             if coverage < ANNOTATION_FLAG:
                 flags.append(
-                    f"only {coverage:.0%} of species carry an ontology ID — "
+                    f"only {coverage:.0%} of species carry an ontology ID - "
                     "semantic composition checks are blind here"
                 )
         else:
@@ -678,7 +678,7 @@ def screen_process(
             )
     if not time_declared:
         flags.append(
-            "no declared time unit — its clock is a guess, and "
+            "no declared time unit - its clock is a guess, and "
             "reconciling it onto a shared axis may be silently wrong"
         )
 
@@ -687,7 +687,7 @@ def screen_process(
         residual = rest_residual(process)
         if residual > REST_RESIDUAL_FLAG:
             flags.append(
-                f"IC is not a rest state (‖f(y0)‖/‖y0‖ = {residual:.3g}) — "
+                f"IC is not a rest state (|f(y0)|/|y0| = {residual:.3g}) - "
                 "most of the run is relaxation"
             )
     except Exception as exc:
@@ -733,7 +733,7 @@ def screen_process(
             )
         else:
             blockers.append(
-                f"carries no species matching /{produces}/ — the model is "
+                f"carries no species matching /{produces}/ - the model is "
                 "about the quantity only by name"
             )
 
@@ -763,7 +763,7 @@ def screen_process(
                     )
                 flags.append(
                     detail
-                    + " — under a fold-change readout a proportional set "
+                    + " - under a fold-change readout a proportional set "
                     "predicts identical log2FC, so check the data separates "
                     "them before scoring more than one"
                 )
@@ -783,7 +783,7 @@ def screen_process(
                 flags.append(
                     f"coupling range: {resp.span_used:.0%} of the achievable "
                     f"{readout} response is spent by {plausible:g}x {param} "
-                    f"— saturated across the range the edge would drive"
+                    f"- saturated across the range the edge would drive"
                 )
             if not resp.monotone:
                 flags.append(
@@ -1104,7 +1104,7 @@ class FitReport:
             verdict = "REPRODUCES" if self.reproduces else "DIVERGES"
             head += (
                 f" vs reported {self.reported:.4f} "
-                f"— {self.relative_error:.2%}, {verdict}"
+                f"- {self.relative_error:.2%}, {verdict}"
             )
         worst = sorted(self.per_path.items(), key=lambda kv: -kv[1])[:3]
         tail = ", ".join(f"{k} {v:.3g}" for k, v in worst)

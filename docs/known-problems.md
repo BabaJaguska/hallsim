@@ -1629,14 +1629,15 @@ The check that would catch a mistake does not exist, does not run, or fails open
   or transducer, so a millivolt is compared to a ratiometric dye reading.
 - [ ] **P3.9 — No uncertainty.** Outputs are lines; a lab needs bands. Options,
   costs and gains ranked in
-  [uncertainty-quantification.md](uncertainty-quantification.md). Two blockers
+  [roadmap.md](roadmap.md#uncertainty-options-and-costs). Two blockers
   named there are defects in their own right: the loss is not a log density
   (`gaussian_nll` means over entries and drops the ½, `data_loss` means over
   arms, `prior_weight` is a free multiplier), so any reported width is scaled by
-  an unknown factor; and `identifiability.py`'s `pinv(JᵀJ)` is the MAP
-  covariance with the noise scale set to 1 and the prior precision omitted, so
-  `std_decades` overstates the spread and `std_tol` files parameters as
-  `practical` too readily.
+  an unknown factor; and the identifiability report's covariance omits the
+  prior precision, so `std_decades` is what the data alone say and is wider
+  than the MAP's spread wherever a prior holds. Its noise scale is real since
+  2026-12-22: declared through `sigma`, or estimated from the residuals where
+  they leave degrees of freedom.
 - [~] **P3.10 — Dense Jacobians are materialised where the topology already
   declares sparsity — in `steady_state` *and* in stiffness analysis.**
   **Newton half fixed 2026-09-11:** `steady_state` forms every Jacobian

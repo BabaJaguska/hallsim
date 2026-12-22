@@ -32,7 +32,9 @@ below.
   multiplier. The MAP is unaffected; this is the prerequisite for reporting
   widths. Needs a residual σ — real precision weights where the data has
   them, else σ̂ from the MAP residuals, which `identifiability.residual_scale`
-  already computes for the identifiability report.
+  already computes for the identifiability report. The noise would then be
+  stated once: today `weights` sets it for the loss and `sigma` for the
+  report.
 * [ ] **Laplace / delta-method bands** — `(JᵀJ/σ̂² + Π_prior)⁻¹` off the Jacobian
   `identifiability.py` already builds, and `sqrt(diag(J Σ Jᵀ))` on any
   prediction. Closes P3.9 for the common case at the cost of one Jacobian
@@ -40,8 +42,11 @@ below.
   first call). Also adds the same module's missing prior-precision term.
 * [ ] **What a new measurement would constrain.** The same Jacobian taken at
   time points or readouts that have not been measured yet gives the width
-  each parameter would have if they were, before any data exist. First
-  case: the study behind the demo dataset also holds an etoposide time
+  each parameter would have if they were, before any data exist.
+  `identifiability_report` gives that for one design at a time, from
+  placeholder values and a declared `sigma`; what is missing is the ranking
+  of candidate readouts and times by how much they shrink the open
+  directions. First case: the study behind the demo dataset also holds an etoposide time
   course at 0, 24, 48 h and 7, 10, 14 d (GSE248822, 18 arrays, no rapamycin);
   ask what its three extra time points would do to the two coupling
   parameters the current data leave unconstrained.
@@ -84,8 +89,9 @@ mean without the ½, `data_loss` means again over arms, and `prior_weight` is
 a free multiplier. The MAP is unaffected, but every method that reports a
 width reads the curvature *and its scale*, so the scale has to be real —
 precision weights where the data has them (`weights` already accepts them),
-else `σ̂² = RSS/(n − p)` at the MAP, which `identifiability.residual_scale`
-already computes. Two functions.
+else `σ̂² = RSS/(n − rank J)` at the MAP, which
+`identifiability.residual_scale` already computes, and which does not exist
+when the rank uses up the measurements. Two functions.
 
 **Laplace + delta method, first.** `Σ_θ = (JᵀJ/σ̂² + Π_prior)⁻¹` off the
 Jacobian `identifiability.py` already builds, and `sqrt(diag(J_pred Σ_θ

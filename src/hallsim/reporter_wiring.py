@@ -349,9 +349,9 @@ class ReporterVerdict:
 def _branch_hint(gene: str) -> str:
     regs = _collectri()[2].get(gene, {})
     if not regs:
-        return f"No CollecTRI regulator of {gene} — annotate the intended TF."
+        return f"No CollecTRI regulator of {gene} - annotate the intended TF."
     top = ", ".join(
-        f"{tf}({'+' if s > 0 else '−'})" for tf, s in list(regs.items())[:4]
+        f"{tf}({'+' if s > 0 else '-'})" for tf, s in list(regs.items())[:4]
     )
     return (
         f"Model {gene} as transcribed by its regulator via a "
@@ -369,7 +369,7 @@ def classify_reporter(reporter, composite, ontmap=None) -> ReporterVerdict:
     if _PHOSPHO.search(obs.split("/")[-1]):
         notes.append(
             "active/phospho-form inferred from the species name, not the "
-            "annotation — confirm or add a PSI-MOD term."
+            "annotation - confirm or add a PSI-MOD term."
         )
 
     def verdict(status, msg):
@@ -385,8 +385,8 @@ def classify_reporter(reporter, composite, ontmap=None) -> ReporterVerdict:
     ):
         return verdict(
             "reference-stale",
-            f"{gene} ← {resolved}: GO term {ont['go']} is not in the local GO "
-            "table — re-run scripts/build_reference_tables.py.",
+            f"{gene} <- {resolved}: GO term {ont['go']} is not in the local GO "
+            "table - re-run scripts/build_reference_tables.py.",
         )
 
     if kind in (ObservableKind.METABOLITE, ObservableKind.PHYSICAL):
@@ -397,7 +397,7 @@ def classify_reporter(reporter, composite, ontmap=None) -> ReporterVerdict:
         }[kind]
         return verdict(
             "category-error",
-            f"{gene} ← {resolved} is {what}; a transcript cannot track it. "
+            f"{gene} <- {resolved} is {what}; a transcript cannot track it. "
             + _branch_hint(gene),
         )
 
@@ -406,21 +406,21 @@ def classify_reporter(reporter, composite, ontmap=None) -> ReporterVerdict:
         if miss == "uniprot-missing":
             return verdict(
                 "reference-stale",
-                f"{gene} ← {resolved}: UniProt {ont['uniprot']} is annotated "
-                "but absent from the local crosswalk — re-run "
+                f"{gene} <- {resolved}: UniProt {ont['uniprot']} is annotated "
+                "but absent from the local crosswalk - re-run "
                 "scripts/build_reference_tables.py.",
             )
         if miss == "ortholog-missing":
             notes.append(
-                f"no mouse→human ortholog for {sym}; matched by uppercase — "
+                f"no mouse->human ortholog for {sym}; matched by uppercase - "
                 "verify."
             )
         if sym and sym in tf_set:
             if sym == gene_u:
                 return verdict(
                     "self-map",
-                    f"{gene} ← {resolved}: transcription factor mapped to its "
-                    "own gene. Autoregulation is delayed — read a delayed "
+                    f"{gene} <- {resolved}: transcription factor mapped to its "
+                    "own gene. Autoregulation is delayed - read a delayed "
                     "TranscriptionBranch, not the bare activity.",
                 )
             if (sym, gene_u) in edges:
@@ -429,44 +429,44 @@ def classify_reporter(reporter, composite, ontmap=None) -> ReporterVerdict:
                 if want and want != got:
                     return verdict(
                         "sign-conflict",
-                        f"{gene} ← {resolved}: {sym}→{gene} is "
+                        f"{gene} <- {resolved}: {sym}->{gene} is "
                         f"{'activation' if got > 0 else 'repression'} in "
                         f"CollecTRI (sign {got:+d}), but the reporter asserts "
                         f"{want:+d}.",
                     )
                 return verdict(
                     "ok",
-                    f"{gene} ← {resolved}: {sym} (TF) → {gene} is a signed "
+                    f"{gene} <- {resolved}: {sym} (TF) -> {gene} is a signed "
                     f"CollecTRI target ({got:+d}).",
                 )
             return verdict(
                 "tf-target-absent",
-                f"{gene} ← {resolved}: {sym} is a TF but {gene} is not one of "
-                "its CollecTRI targets — mapping unsupported by the regulon.",
+                f"{gene} <- {resolved}: {sym} is a TF but {gene} is not one of "
+                "its CollecTRI targets - mapping unsupported by the regulon.",
             )
         if sym == gene_u:
             return verdict(
                 "proxy",
-                f"{gene} ← {resolved}: reads the {gene} protein as its own "
+                f"{gene} <- {resolved}: reads the {gene} protein as its own "
                 "transcript. Faithful only where the gene is transcriptionally "
                 "controlled; a TranscriptionBranch makes it explicit.",
             )
         return verdict(
             "category-error",
-            f"{gene} ← {resolved}: a non-TF protein ({sym or ont['uniprot']}) "
+            f"{gene} <- {resolved}: a non-TF protein ({sym or ont['uniprot']}) "
             f"mapped to an unrelated transcript {gene}. " + _branch_hint(gene),
         )
 
     if kind is ObservableKind.PROCESS:
         return verdict(
             "category-error",
-            f"{gene} ← {resolved} is a GO process/activity ({ont.get('go')}); "
+            f"{gene} <- {resolved} is a GO process/activity ({ont.get('go')}); "
             "not transcriptionally coupled. " + _branch_hint(gene),
         )
 
     return verdict(
         "unannotated",
-        f"{gene} ← {resolved}: no MIRIAM annotation on the node, so its "
+        f"{gene} <- {resolved}: no MIRIAM annotation on the node, so its "
         "molecular kind can't be verified. Annotate the species to enable "
         "the check.",
     )

@@ -104,7 +104,7 @@ def _saved_run() -> dict:
     path = OUT_CAL / "summary.json"
     if not path.exists():
         return {}
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
@@ -547,7 +547,7 @@ def fig_reporter_levels(args):
             bbox_inches="tight",
         )
     print(
-        f"wrote reporter_levels_by_condition.png/.pdf → {OUT_CAL}", flush=True
+        f"wrote reporter_levels_by_condition.png/.pdf -> {OUT_CAL}", flush=True
     )
 
 
@@ -825,7 +825,7 @@ def fig_temporal(args):
     OUT_CAL.mkdir(parents=True, exist_ok=True)
     for arm in problem.data:
         figure_for_arm(problem, init, fit, arm, ARM_SUBTITLES.get(arm, arm))
-    print(f"→ {OUT_CAL}", flush=True)
+    print(f"-> {OUT_CAL}", flush=True)
 
 
 # ── temporal DDIS vs RAPA overlay (the rapamycin divergence) ─────────────
@@ -1674,7 +1674,7 @@ def fig_training(args):
     import json
 
     C_LOSS, C_GRAD, DIM = "#3a3f4a", "#de8f05", "#5b6b7d"
-    with open(OUT_CAL / "summary.json") as f:
+    with open(OUT_CAL / "summary.json", encoding="utf-8") as f:
         s = json.load(f)
     losses = np.asarray(s["loss_history"], dtype=float)
     grads = np.asarray(s.get("grad_norm_history", []), dtype=float)

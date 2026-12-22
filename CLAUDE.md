@@ -261,10 +261,14 @@ The framework exists to be worth using. Every instance of this is evidence it cu
 - **A fit is not a result until the identifiability report has run.**
   `hallsim.identifiability` is the Fisher-information screen over a
   `CalibrationProblem`: `identifiability_report` classifies every fitted
-  parameter structural / practical / identifiable and names the set to
-  freeze, `structural_redundancy` is the collinearity pass on the composite
-  alone, and `choose_fittable` picks the set the data can carry.
-  `Calibrator` runs them; call them directly for a bare problem. It answers
+  parameter structural / practical / identifiable, lists the combinations
+  the data see (`directions`) and those they do not (`tradeoffs`), and names
+  the set to freeze; `structural_redundancy` is the collinearity pass on the
+  composite alone, and `choose_fittable` picks the set the data can carry.
+  `CalibrationProblem.fit` runs the report before and after; call it directly
+  on an unfitted problem. Pass `sigma`, the measurement noise per readout:
+  without it the noise is estimated from the residuals, and a report with no
+  residual degrees of freedom is uncalibrated. It answers
   "which parameters does this data constrain", not "which of two candidate
   mechanisms is it" — there is no model-comparison surface yet.
 - **An observable that is not one store path is a process, not arithmetic

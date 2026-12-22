@@ -893,7 +893,7 @@ def shipped_designs() -> dict[str, dict]:
     out: dict[str, dict] = {}
     for path in sorted(CENSUS_DIR.glob("*_designs_*.json.gz")):
         try:
-            with gzip.open(path, "rt") as fh:
+            with gzip.open(path, "rt", encoding="utf-8") as fh:
                 out.update(json.load(fh))
         except Exception as exc:  # noqa: BLE001 - a snapshot is optional
             log.info("designs %s: not read (%s)", path.name, exc)

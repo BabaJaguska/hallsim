@@ -127,7 +127,7 @@ if __name__ == "__main__":
         held_out_start=held0,
         predicted_start=table(prob, start),
     )
-    json.dump(result, open(sys.argv[2], "w"), indent=1)
+    json.dump(result, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
     if steps:
         t0 = time.time()
         history = prob.fit(steps=steps)
@@ -155,6 +155,6 @@ if __name__ == "__main__":
             settings=history.settings,
             predicted_fit=table(prob, history.best_params),
         )
-        json.dump(result, open(sys.argv[2], "w"), indent=1)
+        json.dump(result, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
         if history.identifiability is not None:
             log.info("identifiability: %s", history.identifiability)

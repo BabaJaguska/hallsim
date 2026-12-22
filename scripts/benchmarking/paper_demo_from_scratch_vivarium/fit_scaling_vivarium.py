@@ -52,7 +52,9 @@ def power():
 
 
 def load_sets(out_dir):
-    return json.loads((Path(out_dir) / "parameter_sets.json").read_text())
+    return json.loads(
+        (Path(out_dir) / "parameter_sets.json").read_text(encoding="utf-8")
+    )
 
 
 def use_set(sets, n, model_dir):
@@ -108,7 +110,7 @@ def cmd_start(model_dir, data_json, out_dir):
             flush=True,
         )
         (Path(out_dir) / "vivarium_start.json").write_text(
-            json.dumps(out, indent=1)
+            json.dumps(out, indent=1), encoding="utf-8"
         )
 
 
@@ -118,7 +120,7 @@ def cmd_time(model_dir, data_json, out_dir, *sizes):
     power()
     sets = load_sets(out_dir)
     path = Path(out_dir) / "vivarium_timing.json"
-    out = json.loads(path.read_text()) if path.exists() else {}
+    out = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for n in map(int, sizes or sets["sizes"]):
         use_set(sets, n, model_dir)
         prob = Problem(model_dir, data_json, refine=1)
@@ -159,7 +161,7 @@ def cmd_time(model_dir, data_json, out_dir, *sizes):
             f"{gradient_s:.2f} s; |grad| {np.linalg.norm(gradient):.4g}",
             flush=True,
         )
-        path.write_text(json.dumps(out, indent=1))
+        path.write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
 def cmd_fit(model_dir, data_json, out_dir, n, max_evals):
@@ -172,7 +174,7 @@ def cmd_fit(model_dir, data_json, out_dir, n, max_evals):
     calibrate.main(
         model_dir, data_json, out_json, "Nelder-Mead", max_evals, NO_WALL_CAP
     )
-    run = json.loads(out_json.read_text())
+    run = json.loads(out_json.read_text(encoding="utf-8"))
     history = np.array(run["history"])  # evaluation, seconds, loss
     best_so_far = np.minimum.accumulate(history[:, 2])
     # The final loss is positive, so "within 1 %" is a bound from above.
@@ -198,7 +200,7 @@ def cmd_fit(model_dir, data_json, out_dir, n, max_evals):
         power_end=power(),
     )
     (Path(out_dir) / f"vivarium_simplex_n{n}_summary.json").write_text(
-        json.dumps(summary, indent=1)
+        json.dumps(summary, indent=1), encoding="utf-8"
     )
     print(json.dumps(summary, indent=1), flush=True)
 

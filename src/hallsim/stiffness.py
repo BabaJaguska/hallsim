@@ -146,7 +146,9 @@ class GroupStiffness:
     bounded: bool = False
 
     def __str__(self) -> str:
-        verdict = "STIFF → implicit" if self.stiff else "non-stiff → explicit"
+        verdict = (
+            "STIFF -> implicit" if self.stiff else "non-stiff -> explicit"
+        )
         return (
             f"{self.name:>10}: {verdict:<22} "
             f"dim={self.dim:<3} "
@@ -167,7 +169,7 @@ def _concrete(value):
         jax.errors.ConcretizationTypeError,
     ) as exc:  # pragma: no cover - defensive
         raise StiffnessNotConcrete(
-            "stiffness analysis needs concrete values but got JAX tracers — "
+            "stiffness analysis needs concrete values but got JAX tracers - "
             "call Scheduler.warm_up() once eagerly before differentiating."
         ) from exc
 

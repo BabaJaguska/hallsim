@@ -44,7 +44,7 @@ for tag in ("as_fitted", "one_group_default_tolerance", "one_group_tight"):
 
 # hallsim's own loss (one group, tight) at parameter sets fitted elsewhere.
 for path in sys.argv[2:]:
-    fitted = json.load(open(path))["fitted"]
+    fitted = json.load(open(path, encoding="utf-8"))["fitted"]
     params = {k: np.asarray(fitted[k]) for k in p0}
     out[path] = {
         "params": fitted,
@@ -59,4 +59,4 @@ for path in sys.argv[2:]:
         "hallsim loss, one group, tight:",
         out[path]["loss_one_group_tight"],
     )
-json.dump(out, open(sys.argv[1], "w"), indent=1)
+json.dump(out, open(sys.argv[1], "w", encoding="utf-8"), indent=1)

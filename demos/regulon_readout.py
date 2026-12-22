@@ -59,14 +59,14 @@ TF_BINDINGS = [
         path="gz06/x",
         tf="TP53",
         summary=zerophase_rms_raw(tau=0.75),
-        description="p53 (Geva-Zatorsky x) — oscillates, read as envelope.",
+        description="p53 (Geva-Zatorsky x) - oscillates, read as envelope.",
         reference="Geva-Zatorsky et al. 2006, Mol Syst Biol 2:2006.0033",
     ),
     ActivityBinding(
         path="dp14/FoxO3a",
         tf="FOXO3",
         summary=zerophase_mean(tau=2.0),
-        description="Unphosphorylated FoxO3a — the transcriptionally active pool.",
+        description="Unphosphorylated FoxO3a - the transcriptionally active pool.",
         reference="Dalle Pezze et al. 2014, PLoS Comput Biol 10:e1003728",
     ),
 ]
@@ -159,7 +159,7 @@ def main() -> None:
 
     for normalization in ("paired", "baseline"):
         activity = model_activity_deltas(problem, ARMS, normalization)
-        log.info("── %s normalization ──", normalization)
+        log.info("-- %s normalization --", normalization)
         for arm, row in zip(
             [f"{a} d{int(d)}" for a in ARMS for d in QUERY_DAYS], activity
         ):
@@ -171,7 +171,7 @@ def main() -> None:
             score_predictions(np.asarray(head(activity)), observed),
         )
         log.info(
-            "  permuted-prior null sign: %.3f ± %.3f",
+            "  permuted-prior null sign: %.3f +/- %.3f",
             *permutation_null(head, activity, observed),
         )
 

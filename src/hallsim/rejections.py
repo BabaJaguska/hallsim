@@ -47,7 +47,7 @@ class Rejection:
 
 def load(path: "Path | str | None" = None) -> list[Rejection]:
     """Every recorded rejection, in file order."""
-    text = Path(path or REGISTRY).read_text()
+    text = Path(path or REGISTRY).read_text(encoding="utf-8")
     out: list[Rejection] = []
     for line in text.splitlines():
         if not line.startswith("| BIOMD") and not line.startswith("| MODEL"):

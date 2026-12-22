@@ -56,7 +56,7 @@ SBML = """<?xml version="1.0" encoding="UTF-8"?>
 @pytest.fixture
 def deposit(tmp_path):
     path = tmp_path / "m.xml"
-    path.write_text(SBML)
+    path.write_text(SBML, encoding="utf-8")
     return read_sbml(str(path), "m")
 
 
@@ -114,7 +114,9 @@ def test_rules_are_reported_with_their_target(deposit):
 
 def test_a_missing_model_element_raises_rather_than_reading_empty(tmp_path):
     path = tmp_path / "bad.xml"
-    path.write_text('<?xml version="1.0"?><sbml level="2" version="4"/>')
+    path.write_text(
+        '<?xml version="1.0"?><sbml level="2" version="4"/>', encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="no SBML model"):
         read_sbml(str(path), "bad")
 
@@ -159,7 +161,7 @@ def test_a_law_free_reaction_is_named_so_a_refusal_can_be_traced(tmp_path):
     """The law-free reaction above makes this file unimportable; reading it is
     how you find out which reaction is responsible."""
     path = tmp_path / "m.xml"
-    path.write_text(SBML)
+    path.write_text(SBML, encoding="utf-8")
     assert [r.id for r in read_sbml(str(path), "m").law_free_reactions] == [
         "r2"
     ]
@@ -167,7 +169,7 @@ def test_a_law_free_reaction_is_named_so_a_refusal_can_be_traced(tmp_path):
 
 def test_the_command_prints_a_mechanism(tmp_path):
     path = tmp_path / "m.xml"
-    path.write_text(SBML)
+    path.write_text(SBML, encoding="utf-8")
     result = CliRunner().invoke(supply, ["reactions", str(path)])
     assert result.exit_code == 0, result.output
     assert "2 reactions" in result.output
@@ -183,7 +185,8 @@ def test_the_command_says_a_rule_based_deposit_is_not_empty(tmp_path):
     path.write_text(
         SBML.replace(
             SBML[SBML.index("  <listOfReactions>") :], " </model>\n</sbml>\n"
-        )
+        ),
+        encoding="utf-8",
     )
     result = CliRunner().invoke(supply, ["reactions", str(path)])
     assert result.exit_code == 0, result.output
@@ -220,7 +223,7 @@ class TestEvents:
 
     def _deposit(self, tmp_path):
         path = tmp_path / "eventful.xml"
-        path.write_text(EVENTFUL)
+        path.write_text(EVENTFUL, encoding="utf-8")
         return read_sbml(str(path), "m")
 
     def test_the_trigger_and_its_assignments_are_read(self, tmp_path):
@@ -241,14 +244,14 @@ class TestEvents:
 
     def test_a_deposit_with_no_events_reports_none(self, tmp_path):
         path = tmp_path / "plain.xml"
-        path.write_text(IMPORTABLE)
+        path.write_text(IMPORTABLE, encoding="utf-8")
         deposit = read_sbml(str(path), "m")
         assert deposit.events == ()
         assert deposit.event_written == ()
 
     def test_the_command_prints_events_and_the_warning(self, tmp_path):
         path = tmp_path / "eventful.xml"
-        path.write_text(EVENTFUL)
+        path.write_text(EVENTFUL, encoding="utf-8")
         result = CliRunner().invoke(
             supply, ["reactions", str(path), "--no-species"]
         )
@@ -326,7 +329,7 @@ class TestItReadsEverythingTheFileCarries:
     @pytest.fixture
     def d(self, tmp_path):
         path = tmp_path / "annotated.xml"
-        path.write_text(ANNOTATED)
+        path.write_text(ANNOTATED, encoding="utf-8")
         return read_sbml(str(path), "m")
 
     def test_a_note_on_a_parameter_is_read_and_kept_with_it(self, d):
@@ -398,7 +401,7 @@ class TestItReadsEverythingTheFileCarries:
         self, tmp_path
     ):
         path = tmp_path / "annotated.xml"
-        path.write_text(ANNOTATED)
+        path.write_text(ANNOTATED, encoding="utf-8")
         result = CliRunner().invoke(
             supply, ["reactions", str(path), "--no-species"]
         )
@@ -413,7 +416,7 @@ class TestItReadsEverythingTheFileCarries:
 
     def test_the_notes_flag_prints_every_note_in_full(self, tmp_path):
         path = tmp_path / "annotated.xml"
-        path.write_text(ANNOTATED)
+        path.write_text(ANNOTATED, encoding="utf-8")
         result = CliRunner().invoke(
             supply,
             ["reactions", str(path), "--no-species", "--notes"],
@@ -471,7 +474,7 @@ class TestItKeepsTheAnnotationQualifier:
     @pytest.fixture
     def d(self, tmp_path):
         path = tmp_path / "qualified.xml"
-        path.write_text(QUALIFIED)
+        path.write_text(QUALIFIED, encoding="utf-8")
         return read_sbml(str(path), "m")
 
     def test_the_qualifier_comes_back_with_the_term(self, d):
@@ -485,7 +488,7 @@ class TestItKeepsTheAnnotationQualifier:
         from hallsim.sbml_import import _species_annotations
 
         path = tmp_path / "qualified.xml"
-        path.write_text(QUALIFIED)
+        path.write_text(QUALIFIED, encoding="utf-8")
         notes = _species_annotations(str(path))
         assert notes["exact"] == (("is", "chebi", "CHEBI:16240"),)
         assert notes["loose"] == (("isVersionOf", "uniprot", "P04040"),)
@@ -502,7 +505,7 @@ class TestItKeepsTheAnnotationQualifier:
 
     def test_the_command_warns_on_a_join_that_is_not_identity(self, tmp_path):
         path = tmp_path / "qualified.xml"
-        path.write_text(QUALIFIED)
+        path.write_text(QUALIFIED, encoding="utf-8")
         result = CliRunner().invoke(supply, ["reactions", str(path)])
         assert result.exit_code == 0, result.output
         assert "weaker than identity" in result.output
@@ -510,5 +513,5 @@ class TestItKeepsTheAnnotationQualifier:
 
     def test_a_species_annotated_is_raises_no_caution(self, tmp_path):
         path = tmp_path / "plain.xml"
-        path.write_text(IMPORTABLE)
+        path.write_text(IMPORTABLE, encoding="utf-8")
         assert read_sbml(str(path), "m").inexact_species == ()

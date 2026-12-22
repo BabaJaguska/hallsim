@@ -102,7 +102,7 @@ class CalibrationHistory:
             return "CalibrationHistory: empty"
         return (
             f"CalibrationHistory: {len(self.losses)} steps, "
-            f"loss {self.losses[0]:.4g} → {self.losses[-1]:.4g}, "
+            f"loss {self.losses[0]:.4g} -> {self.losses[-1]:.4g}, "
             f"{self.wall_time_s:.1f}s"
         )
 
@@ -1073,9 +1073,9 @@ def _reject_overwritten_edit(pname: str, pref, proc, baseline) -> None:
     address = f"{pref.process_name}.{pref.field}"
     raise ValueError(
         f"{address} was edited after this problem was wired "
-        f"({baseline} → {current}), but params[{pname!r}] fits that field, so "
+        f"({baseline} -> {current}), but params[{pname!r}] fits that field, so "
         "the next substitution overwrites the edit and it has no effect. Use "
-        f"problem.with_overrides({{{address!r}: value}}) instead — an "
+        f"problem.with_overrides({{{address!r}: value}}) instead - an "
         "override is applied last and wins."
     )
 
@@ -1365,7 +1365,7 @@ class CalibrationProblem:
                 + "\n".join(msgs)
                 + "\n\nThese parameters are input levels set directly by "
                 "Condition.handles severity, so fitting them is degenerate "
-                "— severity would overwrite the fit. Fit the mechanism "
+                "- severity would overwrite the fit. Fit the mechanism "
                 "magnitude the level drives (e.g. a per-exposure potency) "
                 "instead."
             )
@@ -2274,6 +2274,13 @@ class CalibrationProblem:
             run_for, arm, jnp.atleast_1d(jnp.asarray(query_times)), baseline
         )
 
+    def observed(self, arm: str) -> tuple[jnp.ndarray, jnp.ndarray]:
+        """``(data, weight)`` the loss compares :meth:`predicted` with for
+        ``arm``: ``(n_rep, n_t[, n_batch])``, ``NaN`` where a readout was not
+        measured, and each entry's precision (1 unless ``weights`` set it).
+        """
+        return self._arm_data_matrix[arm], self._arm_weight_matrix[arm]
+
     def data_loss(
         self, param_values: dict[str, jnp.ndarray], arms: list[str], key=None
     ) -> jnp.ndarray:
@@ -2443,7 +2450,7 @@ class CalibrationProblem:
             f"equilibrate=True found an unstable fixed point (largest "
             f"Re λ = {worst:.3g} > 0), so it is not a baseline: a forward "
             f"solve from it diverges. A composite containing an autonomous "
-            f"oscillator has no stable whole-system rest state — equilibrate "
+            f"oscillator has no stable whole-system rest state - equilibrate "
             f"the non-oscillatory part and hold the oscillator at its "
             f"published initial condition, or run with equilibrate=False."
         )
@@ -2517,14 +2524,14 @@ class CalibrationProblem:
                 raise TypeError(
                     f"params[{name!r}] targets "
                     f"{process_name}.{pref.field}, whose value is "
-                    f"{value!r} — shape {jnp.asarray(value).shape}, not a "
+                    f"{value!r} - shape {jnp.asarray(value).shape}, not a "
                     f"scalar. Substitution writes one number, so a "
                     f"tuple/array field would be overwritten with a scalar "
                     f"and fail inside the process. Fit a scalar field, or "
                     f"split this one."
                 )
 
-    def _require_identifiable(self) -> None:
+    def _require_identifiable(self, sigma=None) -> None:
         """Refuse to fit a problem whose Fisher information is singular.
 
         Also reports each prior against that same Fisher information, which is
@@ -2534,7 +2541,7 @@ class CalibrationProblem:
 
         if not self.scalar_fittables:
             return
-        report = identifiability_report(self)
+        report = identifiability_report(self, sigma=sigma)
         self._warn_inoperative_priors(report.fisher_diag)
         cond = report.condition_number
         if cond <= MAX_FIT_CONDITION_NUMBER:
@@ -2659,6 +2666,7 @@ class CalibrationProblem:
         validation_arms: list[str] | None = None,
         identifiability: bool = True,
         allow_unidentifiable: bool = False,
+        sigma=None,
         **calibrator_kwargs,
     ) -> CalibrationHistory:
         """Fit the mechanism parameters.
@@ -2682,9 +2690,30 @@ class CalibrationProblem:
         singular problem moves parameters along directions the data cannot
         see, so the iterate is arbitrary and the loss may rise. Freeze what
         the report recommends, or pass ``allow_unidentifiable=True``.
+
+        ``sigma`` is the measurement noise both checks rest on: a standard
+        deviation, ``{readout key: standard deviation}`` or a covariance, as
+        in :func:`~hallsim.identifiability.identifiability_report`. It comes
+        from replicates or the assay's stated precision, on the scale the
+        readouts are compared on. Unset, it is estimated from the residuals.
+        It sets the reported uncertainties and leaves the loss alone; what
+        weighs the readouts in the fit is the problem's ``weights``
+        (1/variance), and a ``sigma`` that disagrees with them is warned
+        about, since the uncertainties assume the two agree.
         """
+        if sigma is not None and self.scalar_fittables:
+            from hallsim.identifiability import loss_weighs_like
+
+            if not loss_weighs_like(self, sigma):
+                log.warning(
+                    "fit: sigma gives the measurements different precision "
+                    "from the weights the loss uses, so the reported "
+                    "uncertainties are those of a fit weighted by sigma, not "
+                    "of this one. Build the problem with weights=1/variance "
+                    "to fit on the same noise."
+                )
         if not allow_unidentifiable:
-            self._require_identifiable()
+            self._require_identifiable(sigma)
         if self._learned and mode != "reverse":
             log.info(
                 "mode=%r replaced by 'reverse': a learned block's gradient "
@@ -2742,6 +2771,7 @@ class CalibrationProblem:
                 "validation_arms": list(validation_arms or []),
                 "identifiability": identifiability,
                 "allow_unidentifiable": allow_unidentifiable,
+                "sigma": sigma,
                 "log_params": [k for k in init if k not in self._learned],
                 "clamps": clamps,
                 **calibrator_kwargs,
@@ -2758,7 +2788,7 @@ class CalibrationProblem:
 
             try:
                 report = identifiability_report(
-                    self, history.best_params or init
+                    self, history.best_params or init, sigma=sigma
                 )
                 history.identifiability = report
                 log_summary(report, log)

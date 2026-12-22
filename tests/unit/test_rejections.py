@@ -28,7 +28,7 @@ def test_every_class_is_in_the_closed_vocabulary(rows):
 
 def test_every_declared_class_is_documented(rows):
     """A class nothing uses is fine; a class the table never defines is not."""
-    table = REGISTRY.read_text()
+    table = REGISTRY.read_text(encoding="utf-8")
     for cls in CLASSES:
         assert f"`{cls}`" in table, f"{cls} is undocumented"
 

@@ -59,7 +59,7 @@ METHODS = (
     ("Three sweeps", dict(coupling_mode="interpolated", waveform_sweeps=3)),
 )
 
-summary = json.load(open(RUN))
+summary = json.load(open(RUN, encoding="utf-8"))
 fitted = {
     f"{p['process_name']}.{p['field']}": summary["fitted_params"][name]
     for name, p in summary["params"].items()
@@ -233,7 +233,7 @@ for grouping, groups_kw in GROUPINGS:
             )
 unsplit("Unsplit (end of session)")
 
-with open(sys.argv[1], "w", newline="") as fh:
+with open(sys.argv[1], "w", newline="", encoding="utf-8") as fh:
     writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)

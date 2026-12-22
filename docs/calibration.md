@@ -245,11 +245,54 @@ hist.best_params["k1"]
 ```
 
 That gate is `hallsim.identifiability`, a Fisher-information screen over the
-problem: `identifiability_report` classifies each fitted parameter structural
-/ practical / identifiable and names the set to freeze,
+problem. `fit` runs `identifiability_report` before the first step, refusing a
+problem in which some combination of the parameters moves no readout, and
+again at the optimum, where it is attached as `history.identifiability`. The
+report needs no fit, only a problem and a point (the model's own values by
+default):
+
+```python
+from hallsim.identifiability import identifiability_report
+
+report = identifiability_report(k1_problem, sigma=0.05)
+print(report)
+```
+
+It gives:
+
+- **a verdict per parameter**: `structural` (moves no readout), `practical`
+  (confounded with another, or wider than `std_tol` decades) or
+  `identifiable`, with its 1σ in decades. An infinite 1σ means the
+  measurements alone do not determine it near this point; a prior or a clamp
+  may still hold it.
+- **the combinations the data see** (`report.directions`), each a product of
+  parameters with its own 1σ. A combination can be tight where none of its
+  members is.
+- **the changes the data do not see** (`report.tradeoffs`): `a +1 offset by
+  b -1` says a tenfold rise in one and fall in the other leaves every readout
+  where it was. Fixing the first parameter of each leaves a set the data
+  determine, which is what `recommended_freeze` lists.
+
+**`sigma` is the measurement noise**, from replicates or the assay's stated
+precision, on the scale the readouts are compared on: one number, one per
+readout (`{"glucose": 2.0, "insulin": 1.5}`), or a covariance over the
+measured values. Readouts in different units need the second or third form.
+For a log2 fold change, a dataset's `variance(condition, baseline)` is its
+square. `fit(sigma=...)` hands it to both checks. Left out, it is estimated
+from the residuals over their degrees of freedom, measurements less the rank
+of the sensitivities; before a fit those residuals include the model's misfit,
+so declare it there. With no degrees of freedom left the report is
+*uncalibrated*: parameters the data determine read `determined`, with no 1σ.
+`sigma` sets the reported uncertainties and `weights` (1/variance) weighs the
+readouts in the loss; `fit` warns when the two disagree.
+
+Given `sigma`, the measured values themselves do not enter, only which
+readouts are taken and when. A problem over placeholder values therefore
+compares sampling designs before an experiment is run.
+
 `structural_redundancy` finds collinear parameters from the composite alone,
-and `choose_fittable` picks the set the data can carry. `Calibrator` runs
-them; call them directly for a bare problem. They answer which parameters a
+and `choose_fittable` picks the set the data can carry. All of these are local
+to the point they are evaluated at. They answer which parameters a
 dataset constrains within one composite — telling two candidate composites
 apart from the same data is a different question, and the framework has no
 surface for it yet. An observable the fit needs that is not a single store

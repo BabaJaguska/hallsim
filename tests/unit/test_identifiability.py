@@ -218,7 +218,7 @@ class TestStructuralRedundancy:
         from hallsim.sbml_import import process_from_sbml
 
         path = tmp_path / "redundant.xml"
-        path.write_text(REDUNDANT_MODEL)
+        path.write_text(REDUNDANT_MODEL, encoding="utf-8")
         return single_process_composite(process_from_sbml(str(path), name="m"))
 
     def test_same_law_form_on_the_same_reaction_is_one_parameter(
@@ -361,10 +361,10 @@ def test_a_confounded_group_reports_the_combination_the_data_sees():
     (group,) = rep.groups
     assert group.names == ["k1", "k2", "k3", "k4"]
     assert group.seen == 1
-    assert group.combination_text == "k1·k2·k3·k4"
+    assert group.combination_text == "k1*k2*k3*k4"
     assert len(rep.recommended_freeze) == 3
     assert set(rep.recommended_freeze) < {"k1", "k2", "k3", "k4"}
     assert rep.verdict["g"] == "identifiable"
     text = str(rep)
-    assert "the data sees k1·k2·k3·k4" in text
+    assert "the data sees k1*k2*k3*k4" in text
     assert "3 degree(s) of freedom unseen" in text

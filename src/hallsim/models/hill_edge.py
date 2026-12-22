@@ -38,7 +38,7 @@ class HillEdge(Process):
     timescale: float | None = eqx.field(static=True, default=None)
 
     basal: float = calibratable(
-        0.0, description="value at source→0; fit against the reporter."
+        0.0, description="value at source->0; fit against the reporter."
     )
     hi: float = calibratable(
         1.0, description="value at saturation; the edge's strength."
@@ -276,7 +276,7 @@ def place_hill_gate_for_crossing(
             _occ(off, K, n),
             _occ(on, K, n),
             False,
-            f"off ({off:.3g}) >= on ({on:.3g}): operating ranges overlap — "
+            f"off ({off:.3g}) >= on ({on:.3g}): operating ranges overlap - "
             "no monotone Hill gate separates these levels",
         )
     margin = min(crossing / off, on / crossing) - 1.0
@@ -289,7 +289,7 @@ def place_hill_gate_for_crossing(
         _occ(on, K, n),
         True,
         f"crosses {crit:.4g} at driver {crossing:.4g}; K window "
-        f"{lo_K:.4g}–{hi_K:.4g}, margin {100 * margin:.3g}% to the nearer "
+        f"{lo_K:.4g}-{hi_K:.4g}, margin {100 * margin:.3g}% to the nearer "
         "condition",
         crossing=crossing,
         window=(lo_K, hi_K),
@@ -334,7 +334,7 @@ def place_hill_gate(
             _occ(off, K, 2.0),
             _occ(on, K, 2.0),
             False,
-            f"off ({off:.3g}) >= on ({on:.3g}): operating ranges overlap — "
+            f"off ({off:.3g}) >= on ({on:.3g}): operating ranges overlap - "
             "no monotone Hill gate separates these levels",
         )
     r = on / off

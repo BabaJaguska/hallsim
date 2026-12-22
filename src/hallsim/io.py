@@ -116,7 +116,7 @@ def _read_sums(sums: Path) -> dict[str, str]:
     if not sums.exists():
         return {}
     out = {}
-    for line in sums.read_text().splitlines():
+    for line in sums.read_text(encoding="utf-8").splitlines():
         digest, _, name = line.strip().partition("  ")
         if digest and name:
             out[name] = digest
@@ -131,7 +131,10 @@ def record_checksum(path) -> str:
     sums = path.parent / CHECKSUM_FILE
     digest = file_sha256(path)
     entries = {**_read_sums(sums), path.name: digest}
-    sums.write_text("".join(f"{d}  {n}\n" for n, d in sorted(entries.items())))
+    sums.write_text(
+        "".join(f"{d}  {n}\n" for n, d in sorted(entries.items())),
+        encoding="utf-8",
+    )
     return digest
 
 
@@ -226,5 +229,7 @@ def write_results(path, rows, *, note: str = "") -> Path:
         "rows": stamped,
     }
     path = Path(path)
-    path.write_text(json.dumps(payload, indent=1, default=str))
+    path.write_text(
+        json.dumps(payload, indent=1, default=str), encoding="utf-8"
+    )
     return path

@@ -339,7 +339,7 @@ def power():
 
 
 def main(model_dir, condition, out_dir, repeats, minutes):
-    cond = json.loads(Path(condition).read_text())
+    cond = json.loads(Path(condition).read_text(encoding="utf-8"))
     params = {tuple(k.split(".", 1)): v for k, v in cond["params"].items()}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -384,7 +384,9 @@ def main(model_dir, condition, out_dir, repeats, minutes):
         rows.append(row)
         print(row, flush=True)
     print("power at end:", power(), flush=True)
-    with open(out_dir / "timings_v1.csv", "w", newline="") as fh:
+    with open(
+        out_dir / "timings_v1.csv", "w", newline="", encoding="utf-8"
+    ) as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)

@@ -509,7 +509,7 @@ def test_agreed_growth_is_growth_not_divergence(tmp_path):
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "grow.xml"
-    path.write_text(GROWTH_SBML)
+    path.write_text(GROWTH_SBML, encoding="utf-8")
     proc = process_from_sbml(str(path), name="g")
     (report,) = numerical_check(single_process_composite(proc), 10.0)
     assert report.growing and not report.exploding
@@ -547,7 +547,7 @@ def test_an_undefined_assigned_quantity_is_named_not_called_divergence(
     from hallsim.sbml_import import process_from_sbml
 
     path = tmp_path / "frac.xml"
-    path.write_text(UNDEFINED_FRACTION_SBML)
+    path.write_text(UNDEFINED_FRACTION_SBML, encoding="utf-8")
     proc = process_from_sbml(str(path), name="f")
     (report,) = numerical_check(single_process_composite(proc), 5.0)
     assert not report.exploding and not report.framework_suspect
