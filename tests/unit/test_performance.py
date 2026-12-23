@@ -512,3 +512,80 @@ def test_a_compiled_run_holds_no_host_callback(lane):
     )
     assert "diffeqsolve" in program or "while" in program
     assert "callback" not in program
+
+
+class _Lattice(Process):
+    """Three blocks of ``n_`` elements, as a tissue lays out its fields."""
+
+    n_: int = eqx.field(static=True, default=4)
+    k: jnp.ndarray = 0.3
+
+    def ports_schema(self):
+        elements = tuple(str(i) for i in range(self.n_))
+        return {
+            name: Port(role=PortRole.EVOLVED, default=1.0, elements=elements)
+            for name in ("a", "b", "c")
+        }
+
+    def derivative(self, t, state):
+        return {
+            "a": -self.k * state["a"],
+            "b": self.k * (state["a"] - state["b"]),
+            "c": self.k * (state["b"] - state["c"]),
+        }
+
+
+def _lattice(n):
+    return Composite({"tissue": _Lattice(n_=n)}, semantic_validation=False)
+
+
+@contextmanager
+def _counting(monkeypatch, module, *names):
+    """Calls made to ``module.<name>`` inside the block, summed."""
+    calls = [0]
+
+    def wrap(fn):
+        def counted(*args, **kwargs):
+            calls[0] += 1
+            return fn(*args, **kwargs)
+
+        return counted
+
+    with monkeypatch.context() as patch:
+        for name in names:
+            patch.setattr(module, name, wrap(getattr(module, name)))
+        yield calls
+
+
+def _arrays_made_setting_up(monkeypatch, n):
+    """JAX arrays constructed by building a lattice, moving one start value
+    and laying out a two-point sweep's start."""
+    with _counting(monkeypatch, jnp, "asarray", "array", "stack") as calls:
+        comp = _lattice(n)
+        comp = comp.with_initial({"tissue/b/1": 2.0})
+        comp.with_initial({"tissue/a/0": jnp.array([1.0, 3.0])})
+    return calls[0]
+
+
+def test_a_start_state_costs_no_array_per_path(monkeypatch):
+    """Each array made on an accelerator is a device operation, so a start
+    assembled one path at a time takes seconds at tissue size."""
+    assert _arrays_made_setting_up(monkeypatch, 4) == _arrays_made_setting_up(
+        monkeypatch, 256
+    )
+
+
+def test_the_path_order_is_sorted_once(monkeypatch):
+    import hallsim.composite as composite_module
+
+    with _counting(monkeypatch, composite_module, "_natural_key") as calls:
+        comp = _lattice(64)
+        assert calls[0] == 3 * 64
+        comp.store_keys()
+        comp.store_index()
+        comp.port_columns("tissue", "b")
+        comp = comp.with_initial({"tissue/b/1": 2.0})
+        sched = Scheduler()
+        sched.run(comp, (0.0, 1.0), save_dt=0.5)
+        sched.run(comp, (0.0, 1.0), save_dt=0.5)
+        assert calls[0] == 3 * 64

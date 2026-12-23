@@ -15,6 +15,7 @@ import logging
 from difflib import get_close_matches
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -100,8 +101,12 @@ def build_initial_store(
     processes: dict[str, Process],
     topology: dict[str, dict[str, str]],
     initial: dict[str, float] | None = None,
-) -> dict[str, jnp.ndarray]:
+) -> dict[str, Any]:
     """Create the initial state dict from port defaults.
+
+    A value is a numpy array at the dtype JAX gives it, or the JAX array it
+    was declared as, so a start of any size reaches the device in one
+    transfer when it is flattened.
 
     For each process, looks up its ports via ``ports_schema()``, maps them
     through the topology to store paths, and collects default values.
@@ -149,10 +154,12 @@ def build_initial_store(
     store: dict[str, jnp.ndarray] = {}
     for store_path, tiers in claims.items():
         if store_path in initial:
-            store[store_path] = jnp.asarray(initial.pop(store_path))
+            store[store_path] = _start_value(
+                initial.pop(store_path), store_path
+            )
             continue
         if not tiers:
-            store[store_path] = jnp.asarray(0.0)  # every port abstained
+            store[store_path] = _start_value(0.0, store_path)  # all abstained
             continue
         winners = tiers[min(tiers)]
         name, default = winners[0]
@@ -169,7 +176,7 @@ def build_initial_store(
         # No explicit dtype: honor the global JAX default (float64 under
         # jax_enable_x64), so integration state matches the rtol=1e-6 solver
         # tolerance rather than the float32 floor.
-        store[store_path] = jnp.asarray(default)
+        store[store_path] = _start_value(default, store_path)
     if initial:
         unknown = sorted(initial)
         near = get_close_matches(unknown[0], store, n=3)
@@ -178,6 +185,21 @@ def build_initial_store(
             + (f"; did you mean {near}?" if near else "")
         )
     return store
+
+
+def _start_value(value: Any, path: str):
+    """``value`` as an array, without a device transfer of its own: a JAX
+    array, traced or concrete, is kept, and anything else is numpy at the
+    dtype ``jnp.asarray`` would give it."""
+    if isinstance(value, jax.Array):
+        return value
+    arr = np.asarray(value)
+    if arr.dtype.kind not in "biufc":
+        raise TypeError(
+            f"{path} starts at {value!r}, which is not a number or an array "
+            "of numbers."
+        )
+    return arr.astype(jax.dtypes.canonicalize_dtype(arr.dtype), copy=False)
 
 
 def _same_default(a: Any, b: Any) -> bool:

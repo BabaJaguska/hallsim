@@ -1391,22 +1391,28 @@ class Scheduler:
             )
         n = next(iter(sizes.values()))
 
-        y0 = dict(composite.initial_state())
-        y0.update(start or {})
-        batched_start = {}
-        for path, value in y0.items():
+        def per_point(path, value):
             arr = np.atleast_1d(np.asarray(value, dtype=float))
             if arr.shape == (1,):
-                arr = np.full(n, float(arr[0]))
-            elif arr.shape != (n,):
+                return np.full(n, float(arr[0]))
+            if arr.shape != (n,):
                 raise ValueError(
                     f"start path {path!r} has shape {arr.shape}: a start is "
                     f"one value for every point, or one for all {n}."
                 )
-            batched_start[path] = arr
+            return arr
 
+        keys = composite.store_keys()
+        base = np.asarray(composite.initial, dtype=float)
+        if base.shape[:-1] not in ((), (1,), (n,)):
+            per_point(keys[0], base[..., 0])
+        base = np.broadcast_to(base.reshape(-1, len(keys)), (n, len(keys)))
         result = self.run(
-            composite.with_member_params(rows).with_initial(batched_start),
+            composite.with_member_params(rows)
+            .with_initial(base)
+            .with_initial(
+                {p: per_point(p, v) for p, v in (start or {}).items()}
+            ),
             **run_kwargs,
         )
         return SweepResult(result=result, points=rows)

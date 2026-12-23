@@ -34,6 +34,39 @@ node-indexed array (a weight matrix, a mask, an observation vector) through
 misaligns silently: with generated port names there is no error, only wrong
 numbers.
 
+**Block ports.** A port declared with `elements=(...)` binds one store path per
+element and hands the process the whole block as one array, so a field of
+thousands of cells is one port and one array operation. With no topology entry
+its paths are `<process>/<port>/<element>`. `composite.port_columns(process,
+port)` gives the block's columns in element order, which the flat state's
+natural sort need not share, for reading the block out of a result, a start
+vector or any array laid out on `store_keys()`.
+
+```python
+import equinox as eqx
+import jax.numpy as jnp
+from hallsim import Composite, Port, PortRole, Process, Scheduler
+
+
+class Lattice(Process):
+    side: int = eqx.field(static=True, default=4)
+    rate: jnp.ndarray = 0.3
+
+    def ports_schema(self):
+        cells = tuple(str(i) for i in range(self.side**3))
+        return {"V": Port(role=PortRole.EVOLVED, default=1.0, elements=cells)}
+
+    def derivative(self, t, state):
+        return {"V": -self.rate * state["V"]}
+
+
+tissue = Composite({"tissue": Lattice()}, semantic_validation=False)
+tissue = tissue.with_initial({"tissue/V/7": 2.0})
+result = Scheduler().run(tissue, (0.0, 1.0), save_dt=0.5)
+V = result.ys[..., tissue.port_columns("tissue", "V")]  # (time, cell)
+V = V.reshape(-1, 4, 4, 4)  # cells back on the lattice, in element order
+```
+
 **Process kinds:**
 - `CONTINUOUS` (default) — `derivative(t, state) -> dy/dt`, solved by Diffrax.
 - `DISCRETE` — `update(t, state) -> delta`, called every `dt_step` seconds.

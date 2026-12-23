@@ -689,9 +689,13 @@ def _assemble(y_vec, pieces, col_runs, fac_runs, lead, scalar_only):
 def _broadcast_values(state: dict) -> dict:
     """``state`` with every value on one shape, so a ``(batch,)`` entry
     makes the whole start a population."""
-    if len({jnp.shape(v) for v in state.values()}) > 1:
+    shapes = {np.shape(v) for v in state.values()}
+    if len(shapes) <= 1:
+        return state
+    if is_traced(*state.values()):
         return dict(zip(state, jnp.broadcast_arrays(*state.values())))
-    return state
+    shape = np.broadcast_shapes(*shapes)
+    return {k: np.broadcast_to(np.asarray(v), shape) for k, v in state.items()}
 
 
 def _compose_events(processes: dict, topology: dict) -> tuple[dict, dict]:
@@ -814,6 +818,8 @@ class Composite(eqx.Module):
     #: batched run maps them through the batch lane with the state. See
     #: :meth:`with_member_params`.
     member_params: tuple[str, ...] = eqx.field(static=True, default=())
+    #: The store paths in flat-state order, fixed by the wiring.
+    _store_order: tuple[str, ...] = eqx.field(static=True, default=())
 
     def __init__(
         self,
@@ -879,6 +885,17 @@ class Composite(eqx.Module):
             for proc_name, topo in flat_topology.items()
         }
         flat_topology = self.topology
+        self._store_order = tuple(
+            sorted(
+                {
+                    path
+                    for proc_topo in flat_topology.values()
+                    for entry in proc_topo.values()
+                    for path in entry
+                },
+                key=lambda p: (_natural_key(p), p),
+            )
+        )
         # A sub-composite's own initial= carries its namespace prefix; an
         # explicit initial= on this composite is the caller's last word.
         declared = {**sub_initial, **dict(initial or {})}
@@ -961,14 +978,40 @@ class Composite(eqx.Module):
         (``node2``, ``node02``) share a natural key, and the source is a set,
         so without a total order the column layout varies between processes
         and an externally-saved state vector reloads permuted.
+
+        The order is the wiring's, sorted once when the composite is built.
         """
-        return sorted(self.store_paths(), key=lambda p: (_natural_key(p), p))
+        return list(self._store_order)
 
     def store_index(self) -> dict[str, int]:
         """Store path → its column in the flat state vector. Align any
         externally-built node-indexed array through this, not by re-deriving
         the order."""
-        return {k: i for i, k in enumerate(self.store_keys())}
+        return {k: i for i, k in enumerate(self._store_order)}
+
+    def port_columns(self, process: str, port: str) -> np.ndarray:
+        """The flat-state columns ``port`` of ``process`` is bound to, in the
+        order the topology lists its paths: one column for a plain port, one
+        per element for a block port.
+
+        ``result.ys[..., composite.port_columns("tissue", "V")]`` is a block's
+        trajectory with its elements on the last axis, in element order. The
+        same columns address :meth:`initial_state_vec` and any array laid out
+        on :meth:`store_keys`.
+        """
+        if process not in self.topology:
+            raise KeyError(
+                f"no process named {process!r}; this composite has "
+                f"{sorted(self.topology)}"
+            )
+        wired = self.topology[process]
+        if port not in wired:
+            raise KeyError(
+                f"process {process!r} has no port {port!r}; its ports are "
+                f"{sorted(wired)}"
+            )
+        index = self.store_index()
+        return np.array([index[p] for p in wired[port]], dtype=np.int32)
 
     def flatten(
         self,
@@ -1391,15 +1434,30 @@ class Composite(eqx.Module):
                 )
             return eqx.tree_at(lambda c: c.initial, self, start)
         self._check_paths(overrides)
-        state = self.initial_state()
-        state.update(
-            {
-                p: (v(state[p]) if callable(v) else v)
-                for p, v in overrides.items()
-            }
+        if not overrides:
+            return self
+        index = self.store_index()
+        start = self.initial
+        cols = np.array([index[p] for p in overrides], dtype=np.int32)
+        values = [
+            v(start[..., index[p]]) if callable(v) else v
+            for p, v in overrides.items()
+        ]
+        # Only the named columns are written: a start of any size is one
+        # array, and reading it back path by path is one device operation
+        # per path.
+        xp = jnp if is_traced(*values) else np
+        values = [xp.asarray(v) for v in values]
+        lead = np.broadcast_shapes(
+            start.shape[:-1], *(np.shape(v) for v in values)
         )
+        block = xp.stack([xp.broadcast_to(v, lead) for v in values], axis=-1)
+        dtype = jnp.result_type(start.dtype, block.dtype)
+        start = jnp.broadcast_to(start.astype(dtype), lead + start.shape[-1:])
         return eqx.tree_at(
-            lambda c: c.initial, self, self.flatten(_broadcast_values(state))
+            lambda c: c.initial,
+            self,
+            start.at[..., cols].set(jnp.asarray(block, dtype=dtype)),
         )
 
     def with_member_params(self, overrides: dict[str, Any]) -> "Composite":
@@ -1494,11 +1552,7 @@ class Composite(eqx.Module):
 
     def store_paths(self) -> set[str]:
         """All store paths referenced by any process via the topology."""
-        paths: set[str] = set()
-        for proc_topo in self.topology.values():
-            for entry in proc_topo.values():
-                paths.update(as_paths(entry))
-        return paths
+        return set(self._store_order)
 
     def frozen_paths(self) -> frozenset[str]:
         """Store paths held at their initial value because import froze the
