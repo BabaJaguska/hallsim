@@ -31,7 +31,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from hallsim.process import PortRole, Process, ProcessKind
+from hallsim.process import (
+    PortRole,
+    Process,
+    ProcessKind,
+    _RecordingView,
+)
 from hallsim.tracing import is_traced
 from hallsim.store import (
     _same_default,
@@ -166,23 +171,31 @@ def _order_assignments(assign_procs: list) -> list:
     path another *assigns* runs after it.
 
     ``assign_procs`` is a list of ``(proc, read_map, assign_map)`` where each
-    ``*_map`` is ``(ports, store_indices, factors)``. Raises on an algebraic
-    cycle (an ASSIGNED path that depends on itself through others).
+    ``*_map`` is ``(ports, store_indices, factors)``. The wiring settles most
+    orders; where it closes a loop, each process left in the loop is asked
+    which ports its ``assign`` reads (:meth:`Process.assignment_reads`), since
+    a port only its derivative reads puts no order on the assignments. Raises
+    on an algebraic cycle that remains.
     """
     writer_of = {
         int(idx): i
         for i, (_, _, assigns) in enumerate(assign_procs)
         for idx in assigns.idx
     }
-    deps = {
-        i: {
+
+    def writers_read(i, only=None):
+        _, reads, _ = assign_procs[i]
+        return {
             writer_of[int(idx)]
-            for idx in reads.idx
+            for port, a, w in zip(reads.ports, reads.starts, reads.widths)
+            if only is None or port in only
+            for idx in reads.idx[a : a + (1 if w is None else w)]
             if int(idx) in writer_of and writer_of[int(idx)] != i
         }
-        for i, (_, reads, _) in enumerate(assign_procs)
-    }
+
+    deps = {i: writers_read(i) for i in range(len(assign_procs))}
     order, done = [], set()
+    narrowed = False
     while len(done) < len(assign_procs):
         progress = [
             i
@@ -190,9 +203,21 @@ def _order_assignments(assign_procs: list) -> list:
             if i not in done and deps[i] <= done
         ]
         if not progress:
+            left = [i for i in deps if i not in done]
+            if not narrowed:
+                narrowed = True
+                for i in left:
+                    deps[i] = writers_read(
+                        i, assign_procs[i][0].assignment_reads()
+                    )
+                continue
             raise ValueError(
                 "Algebraic cycle among ASSIGNED store paths: an assignment "
-                "depends on its own output through others."
+                "depends on its own output through others. Processes left "
+                f"unordered: {[assign_procs[i][2].owner for i in left]}. A "
+                "process computes all its assigned ports in one call, so "
+                "splitting independent ones into separate processes can "
+                "also resolve this."
             )
         for i in progress:
             order.append(assign_procs[i])
@@ -486,40 +511,6 @@ def _apply_assignments(assign_pre, t, y_vec):
                 )
                 at += hi - lo
     return y_vec
-
-
-class _RecordingView(dict):
-    """A port view that remembers which ports were read. Iterating it, or
-    listing its keys, values or items, counts as reading every port."""
-
-    def __init__(self, view):
-        super().__init__(view)
-        self.read: set = set()
-        self.everything = False
-
-    def __getitem__(self, port):
-        self.read.add(port)
-        return super().__getitem__(port)
-
-    def get(self, port, default=None):
-        self.read.add(port)
-        return super().get(port, default)
-
-    def __iter__(self):
-        self.everything = True
-        return super().__iter__()
-
-    def keys(self):
-        self.everything = True
-        return super().keys()
-
-    def values(self):
-        self.everything = True
-        return super().values()
-
-    def items(self):
-        self.everything = True
-        return super().items()
 
 
 def _columns_read(pre, n_slots: int) -> set[int]:

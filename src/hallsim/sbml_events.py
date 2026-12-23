@@ -343,6 +343,10 @@ class SBMLEvent(Process):
     #: The owner's native time per composite time unit; structure, so two
     #: imports of one file are the same pytree.
     time_scale: float = eqx.field(static=True, default=1.0)
+    #: Fire only where the trigger turns true during the run, never for one
+    #: already true at the start: an XPPAUT ``global``, defined by a
+    #: zero crossing.
+    crossing_only: bool = eqx.field(static=True, default=False)
 
     @property
     def _reads(self) -> tuple:

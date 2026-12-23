@@ -44,7 +44,7 @@ numbers.
 - `EVOLVED` — additive; multiple processes' derivatives to the same path are summed. A pure source (contribution independent of the path's own value — e.g. a cross-model edge or a running integral) sets `reads_value=False` so the graph analyzer doesn't infer a spurious feedback cycle.
 - `EXCLUSIVE` — sole owner; a second writer raises at composition time.
 - `LATCHED` — written by discrete/event processes, read as a constant by continuous processes within a macro step.
-- `ASSIGNED` — algebraic, not integrated: the process computes the value each step in `assign(t, state)` and is the path's sole owner. Use it for anything defined by a formula rather than a rate (a ratio, a gate, a quasi-steady-state manifold). `Composite` sorts assignments into dependency order automatically, and `SchedulerResult.get` returns them materialised alongside the integrated states.
+- `ASSIGNED` — algebraic, not integrated: the process computes the value each step in `assign(t, state)` and is the path's sole owner. Use it for anything defined by a formula rather than a rate (a ratio, a gate, a quasi-steady-state manifold). `Composite` sorts assignments into dependency order automatically: only the ports `assign` itself reads count, so two processes may feed each other as long as one side goes through a derivative. `SchedulerResult.get` returns them materialised alongside the integrated states, and `steady_state` returns them at their values at rest.
 
 **Timescales decide grouping.** `Composite.auto_groups` clusters CONTINUOUS
 processes by `proc.timescale`, and `timescale=None` is not "don't care" — it
@@ -237,7 +237,8 @@ from ModelDB and from supplements; CellML comes from the Physiome Model
 Repository. All three import: `process_from_sbml` and `process_from_xpp`,
 with a `.cps` or `.cellml` path converted to SBML on the way in
 (`hallsim.cps_import`, `hallsim.cellml_import`) so the rest of the pipeline
-sees one format. ModelDB also serves NEURON, which has no importer, so
+sees one format. An XPP file's `global` events import as EVENT processes,
+as an SBML file's events do. ModelDB also serves NEURON, which has no importer, so
 `hallsim.search.models` returns those as pointers rather than imports. SED-ML,
 which curated deposits ship alongside the model, is a different kind of
 artefact again — it describes a *simulation experiment over* a model, not the

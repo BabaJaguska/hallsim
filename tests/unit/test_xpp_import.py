@@ -250,3 +250,152 @@ def test_a_name_that_is_a_python_keyword_still_evaluates(tmp_path):
     assert "is" in proc.parameters
     d = proc.derivative(0.0, {"x": jnp.asarray(0.5)})
     assert float(d["x"]) == 5.5
+
+
+# --- global events ----------------------------------------------------------
+
+
+def _composed(tmp_path, text, t_end, macro_dt, **kwargs):
+    proc = process_from_xpp(_write(tmp_path, text, "m.ode"), **kwargs)
+    comp = Composite(processes={"m": proc}, semantic_validation=False)
+    result = Scheduler().run(
+        comp, t_span=(0.0, t_end), macro_dt=macro_dt, save_dt=macro_dt
+    )
+    return proc, comp, result
+
+
+def test_a_timed_global_resets_a_variable_at_its_time(tmp_path):
+    """The reset lands at t = tr whatever the macro step, and the file's
+    protocol reports it as a timed event."""
+    src = "par k=0.1, tr=7.3\nx'=-k*x\ninit x=1\nglobal 1 {t-tr} {x=2}\ndone\n"
+    proc, comp, result = _composed(tmp_path, src, 12.0, 5.0)
+    assert proc.protocol() == [
+        {"event": "m__global1", "time": 7.3, "assigns": {"x": 2.0}}
+    ]
+    assert [e.time for e in result.events] == pytest.approx([7.3])
+    assert float(result.get("m/x")[-1]) == pytest.approx(
+        2.0 * math.exp(-0.1 * (12.0 - 7.3)), rel=1e-6
+    )
+
+
+def test_a_global_sets_a_parameter_and_assigns_in_order(tmp_path):
+    """A parameter target reaches the rate law, the condition needs no
+    braces, and a formula sees the variables set before it in the same
+    event, as XPPAUT evaluates them."""
+    src = (
+        "par k=0.1, tr=4\nx'=-k*x\ny'=0\ninit x=1,y=0\n"
+        "global 1 t-tr {k=1;y=x;x=x+1;y=y+x}\ndone\n"
+    )
+    _, comp, result = _composed(tmp_path, src, 6.0, 1.0)
+    x4 = math.exp(-0.4)
+    assert "m/k" in comp.store_keys()
+    assert float(result.get("m/k")[0]) == pytest.approx(0.1)
+    assert float(result.get("m/x")[-1]) == pytest.approx(
+        (x4 + 1.0) * math.exp(-2.0), rel=1e-5
+    )
+    assert float(result.get("m/y")[-1]) == pytest.approx(2 * x4 + 1, rel=1e-6)
+
+
+def test_an_overridden_parameter_moves_the_event(tmp_path):
+    src = "par k=0.1, tr=7.3\nx'=-k*x\ninit x=1\nglobal 1 {t-tr} {x=2}\ndone\n"
+    proc, _, result = _composed(
+        tmp_path, src, 12.0, 5.0, parameters={"tr": 3.0}
+    )
+    assert proc.protocol()[0]["time"] == 3.0
+    assert [e.time for e in result.events] == pytest.approx([3.0])
+
+
+def test_a_state_triggered_global_fires_on_each_crossing(tmp_path):
+    """A rising threshold resets at the sync point after each crossing and
+    re-arms; a falling one fires on the way down."""
+    src = "x'=1\ninit x=0\nglobal 1 {x-1} {x=0}\ndone\n"
+    _, _, result = _composed(tmp_path, src, 3.5, 0.25)
+    assert len(result.events) == 2
+    assert float(jnp.max(result.get("m/x"))) == pytest.approx(1.0, abs=1e-6)
+
+    src = "x'=-1\ninit x=2\nglobal -1 {x-1} {x=5}\ndone\n"
+    _, _, result = _composed(tmp_path, src, 2.0, 0.25)
+    assert [e.time for e in result.events] == pytest.approx([1.25])
+    assert float(result.get("m/x")[-1]) == pytest.approx(4.25, abs=1e-6)
+
+
+def test_a_condition_met_from_the_start_does_not_fire(tmp_path):
+    """XPPAUT fires on the crossing, and a condition that starts positive
+    never crosses."""
+    src = "x'=0\ninit x=2\nglobal 1 {x-1} {x=0}\ndone\n"
+    _, _, result = _composed(tmp_path, src, 2.0, 0.5)
+    assert result.events == []
+    assert float(result.get("m/x")[-1]) == pytest.approx(2.0)
+
+
+def test_a_reconciled_model_fires_on_the_composite_clock(tmp_path):
+    src = "par tr=120\nx'=0\ninit x=1\nglobal 1 {t-tr} {x=2}\ndone\n"
+    proc = process_from_xpp(_write(tmp_path, src, "m.ode")).reconciled_to(60.0)
+    comp = Composite(processes={"m": proc}, semantic_validation=False)
+    result = Scheduler().run(comp, t_span=(0.0, 4.0), macro_dt=4.0)
+    assert [e.time for e in result.events] == pytest.approx([2.0])
+
+
+def test_global_math_reads_functions_and_fixed_formulas(tmp_path):
+    src = (
+        "par a=2\nf(u)=a*u\nx'=0\ninit x=1\nhalf=x/2\n"
+        "global 1 {t-1} {x=f(x)+half+if(x>0)then(10)else(20)}\ndone\n"
+    )
+    _, _, result = _composed(tmp_path, src, 2.0, 2.0)
+    assert float(result.get("m/x")[-1]) == pytest.approx(2.0 + 0.5 + 10.0)
+
+
+def test_without_events_drops_the_globals(tmp_path):
+    src = "x'=0\ninit x=1\nglobal 1 {t-1} {x=2}\ndone\n"
+    proc = process_from_xpp(_write(tmp_path, src, "m.ode")).without_events()
+    comp = Composite(processes={"m": proc}, semantic_validation=False)
+    assert list(comp.processes) == ["m"]
+
+
+def test_a_gradient_passes_through_a_global(tmp_path):
+    """The reset value scales with a fitted parameter of the rate law."""
+    src = "par k=0.1\nx'=-k*x\ninit x=1\nglobal 1 {t-2} {x=x+1}\ndone\n"
+    proc = process_from_xpp(_write(tmp_path, src, "m.ode"))
+
+    def end(k):
+        comp = Composite(processes={"m": proc}, semantic_validation=False)
+        comp = comp.with_params({"m.parameters.k": k})
+        return (
+            Scheduler()
+            .run(comp, t_span=(0.0, 4.0), macro_dt=4.0)
+            .get("m/x")[-1]
+        )
+
+    def exact(k):
+        return (jnp.exp(-2 * k) + 1.0) * jnp.exp(-2 * k)
+
+    assert float(end(0.1)) == pytest.approx(float(exact(0.1)), rel=1e-6)
+    assert float(jax.grad(end)(0.1)) == pytest.approx(
+        float(jax.grad(exact)(0.1)), rel=1e-4
+    )
+
+
+@pytest.mark.parametrize(
+    "line, error",
+    [
+        ("global 0 {x-1} {x=0}", UnsupportedXPPFeatureError),
+        ("global 1 {x-1} {arret=1}", UnsupportedXPPFeatureError),
+        ("global 1 {x-1} {nope=0}", XPPParseError),
+        ("global 1 {x-1}", XPPParseError),
+        ("global 1 {x-1} {x}", XPPParseError),
+    ],
+)
+def test_a_global_that_cannot_be_honoured_is_refused(tmp_path, line, error):
+    with pytest.raises(error):
+        process_from_xpp(_write(tmp_path, f"x'=1\ninit x=0\n{line}\ndone\n"))
+
+
+def test_a_global_that_only_asks_for_output_is_no_event(tmp_path):
+    src = "x'=1\ninit x=0\nglobal 1 {x-1} {out_put=1}\ndone\n"
+    assert process_from_xpp(_write(tmp_path, src))._events == ()
+
+
+def test_event_math_names_match_the_rate_law_names():
+    from hallsim.xpp_import import _XPP_SYMPY
+
+    assert set(_XPP_SYMPY) == set(_XPP_MATH)

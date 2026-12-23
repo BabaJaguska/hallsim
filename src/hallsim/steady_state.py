@@ -504,7 +504,8 @@ def steady_state(
     for a stiff baseline. ``laws`` are the conservation laws (from
     :func:`conservation_laws`; computed from ``y_guess`` if omitted) and
     ``y_ref`` (default the initial state) fixes the conserved totals. Returns
-    the full state vector (accumulators zero).
+    the full state vector (accumulators zero), each ASSIGNED path holding its
+    rule's value at the fixed point.
 
     The Newton Jacobian is formed in as many forward passes as the residual's
     sparsity pattern has colours (:func:`residual_pattern`), so a composite of
@@ -573,4 +574,4 @@ def steady_state(
                     "raise max_iter."
                 ),
             )
-    return y_star
+    return composite.materialize_assigned(jnp.zeros(1), y_star[None])[0]

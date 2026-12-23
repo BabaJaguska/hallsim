@@ -24,11 +24,12 @@ Example
 
 The XPP math dialect differs from Python in three ways, all handled by
 :func:`_xpp_expr_to_python`: ``^`` is exponentiation, ``if(c)then(a)else(b)``
-is the conditional, and identifiers are case-insensitive. Features that
-have no differentiable continuous-time meaning (``wiener`` noise,
-``global`` events, ``table``/``special`` lookups, ``0=`` algebraic
-constraints) are rejected with a clear message rather than silently
-mistranslated.
+is the conditional, and identifiers are case-insensitive. A ``global``
+line, XPP's event, becomes an EVENT process the Composite expands
+(:func:`_translate_globals`). Features that have no differentiable
+continuous-time meaning (``wiener`` noise, ``table``/``special`` lookups,
+``0=`` algebraic constraints) are rejected with a clear message rather than
+silently mistranslated.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from typing import Any
 
 import equinox as eqx
 import jax.numpy as jnp
+import sympy
 
 from hallsim.imported import ImportedODEProcess
 from hallsim.process import Port, PortRole
@@ -53,8 +55,8 @@ class XPPParseError(Exception):
 
 class UnsupportedXPPFeatureError(Exception):
     """Raised when a ``.ode`` file uses a construct with no continuous-time,
-    differentiable translation (stochastic noise, discrete events, table
-    lookups, algebraic/DAE constraints)."""
+    differentiable translation (stochastic noise, table lookups,
+    algebraic/DAE constraints, an event that halts the run)."""
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +347,6 @@ def _is_param_keyword(kw: str, line: str) -> bool:
 
 _UNSUPPORTED = {
     "wiener",
-    "global",
     "table",
     "special",
     "markov",
@@ -370,6 +371,53 @@ class _ParsedXPP:
         self.func_names: list[str] = []
         self.func_args: list[tuple[str, ...]] = []
         self.func_src: list[str] = []
+        # (sign, condition, ((target, formula), ...)) per ``global`` line.
+        self.globals: list[tuple[int, str, tuple]] = []
+
+
+_GLOBAL_RE = re.compile(
+    r"^global\s+([-+]?\d+)\s+(.*?)\s*\{([^{}]*)\}\s*$", re.IGNORECASE
+)
+
+#: Left-hand names XPP reserves inside a ``global``: a forced output row and
+#: a switch for how the crossing is timed. Neither changes the state.
+_GLOBAL_NO_OPS = {"out_put", "no_interp"}
+
+
+def _parse_global(line: str) -> tuple[int, str, tuple] | None:
+    """``global sign {condition} {name=formula;...}`` as ``(sign, condition,
+    ((name, formula), ...))``; the braces round the condition are optional.
+    ``None`` for one that only asks for an output row."""
+    m = _GLOBAL_RE.match(line)
+    if not m:
+        raise XPPParseError(f"malformed global line: {line!r}")
+    sign, condition = int(m.group(1)), m.group(2).strip()
+    if condition.startswith("{") and condition.endswith("}"):
+        condition = condition[1:-1].strip()
+    if sign not in (1, -1):
+        raise UnsupportedXPPFeatureError(
+            f"global with sign {sign} fires only where its condition is "
+            f"exactly zero, which no step is guaranteed to land on: {line!r}"
+        )
+    assigns, reserved = [], False
+    for piece in m.group(3).split(";"):
+        if not piece.strip():
+            continue
+        name, eq, formula = piece.partition("=")
+        if not eq or not formula.strip():
+            raise XPPParseError(f"malformed assignment in global: {line!r}")
+        name = name.strip().lower()
+        if name == "arret":
+            raise UnsupportedXPPFeatureError(
+                f"global that halts the run (arret) is not supported: {line!r}"
+            )
+        if name in _GLOBAL_NO_OPS:
+            reserved = True
+        else:
+            assigns.append((name, formula.strip()))
+    if not condition or not (assigns or reserved):
+        raise XPPParseError(f"global with nothing to test or set: {line!r}")
+    return (sign, condition, tuple(assigns)) if assigns else None
 
 
 def _parse_xpp_text(text: str) -> _ParsedXPP:
@@ -400,6 +448,11 @@ def _parse_xpp_text(text: str) -> _ParsedXPP:
             )
 
         head = low.split(maxsplit=1)[0].rstrip("(")
+        if head == "global":
+            event = _parse_global(line)
+            if event is not None:
+                p.globals.append(event)
+            continue
         if head in _UNSUPPORTED:
             raise UnsupportedXPPFeatureError(
                 f"XPP '{head}' construct has no differentiable continuous-time "
@@ -479,6 +532,181 @@ def _parse_xpp_text(text: str) -> _ParsedXPP:
 
 
 # ---------------------------------------------------------------------------
+# global events
+# ---------------------------------------------------------------------------
+
+
+def _step(x):
+    return sympy.Piecewise((1.0, x >= 0), (0.0, True))
+
+
+def _sym_log(x, *value):
+    return sympy.log(value[0], x) if value else sympy.log(x)
+
+
+#: :data:`_XPP_MATH` in sympy, for event math: the same names, so a
+#: translated expression evaluates against either.
+_XPP_SYMPY: dict[str, Any] = {
+    "sin": sympy.sin,
+    "cos": sympy.cos,
+    "tan": sympy.tan,
+    "asin": sympy.asin,
+    "acos": sympy.acos,
+    "atan": sympy.atan,
+    "atan2": sympy.atan2,
+    "sinh": sympy.sinh,
+    "cosh": sympy.cosh,
+    "tanh": sympy.tanh,
+    "exp": sympy.exp,
+    "log": _sym_log,
+    "ln": sympy.log,
+    "log10": lambda x: sympy.log(x, 10),
+    "sqrt": sympy.sqrt,
+    "abs": sympy.Abs,
+    "sign": sympy.sign,
+    "floor": sympy.floor,
+    "flr": sympy.floor,
+    "ceil": sympy.ceiling,
+    "heav": _step,
+    "mod": sympy.Mod,
+    "max": sympy.Max,
+    "min": sympy.Min,
+    "pow": sympy.Pow,
+    "where": lambda c, a, b: sympy.Piecewise((a, c), (b, True)),
+    "logical_and": sympy.And,
+    "logical_or": sympy.Or,
+    "pi": sympy.pi,
+}
+
+
+def _crossing(rising) -> sympy.Basic:
+    """The trigger for "``rising`` goes from negative to positive": the
+    plain ``time > c`` where it is a rising line in time alone, so the
+    event reads as a timed one, and ``rising > 0`` otherwise."""
+    from hallsim.sbml_math import TIME
+
+    if rising.free_symbols == {TIME} and rising.is_polynomial(TIME):
+        poly = sympy.Poly(rising, TIME)
+        if poly.degree() == 1 and poly.LC() > 0:
+            return sympy.StrictGreaterThan(TIME, -poly.TC() / poly.LC())
+    return sympy.StrictGreaterThan(rising, 0)
+
+
+def _translate_globals(parsed: _ParsedXPP, model_name: str) -> tuple:
+    """One EVENT process per ``global`` line of the file.
+
+    ``global 1 {c} {...}`` fires where ``c`` rises through zero and
+    ``global -1`` where it falls through it, so the trigger is ``c > 0`` or
+    ``-c > 0`` on an event that fires on a crossing only: a condition already
+    met at the start does not fire. Assignments follow XPPAUT's order of
+    evaluation: a formula sees the variables set before it in the same
+    event, and every parameter at its value before the event. A parameter an
+    event sets is read from the store by every event that mentions it; any
+    other parameter enters at its value at import, as an SBML event's
+    constants do. Fixed formulas and user functions are inlined.
+    """
+    if not parsed.globals:
+        return ()
+    from hallsim.sbml_events import SBMLEvent
+    from hallsim.sbml_math import TIME
+
+    states = set(parsed.states)
+    targets = {name for _, _, assigns in parsed.globals for name, _ in assigns}
+    unknown = sorted(targets - states - set(parsed.params))
+    if unknown:
+        raise XPPParseError(
+            f"global on {model_name} sets {unknown}, which "
+            f"{'is' if len(unknown) == 1 else 'are'} neither a variable nor "
+            "a parameter of the file"
+        )
+    live = targets - states  # parameters some event sets
+    symbols = {name: sympy.Symbol(name) for name in states | live}
+
+    ns = dict(_XPP_SYMPY)
+    ns["t"] = TIME
+    for name, value in parsed.params.items():
+        ns[_py_name(name)] = symbols.get(name, sympy.Float(float(value)))
+    for name in states:
+        ns[_py_name(name)] = symbols[name]
+    for name, args, src in zip(
+        parsed.func_names, parsed.func_args, parsed.func_src
+    ):
+        ns[_py_name(name)] = eval(  # noqa: S307
+            f"lambda {','.join(_py_name(a) for a in args)}: "
+            f"({_xpp_expr_to_python(src)})",
+            ns,
+        )
+    for name, src in zip(parsed.inter_names, parsed.inter_src):
+        try:
+            ns[_py_name(name)] = eval(
+                _xpp_expr_to_python(src), ns
+            )  # noqa: S307
+        except Exception:  # noqa: BLE001 - reported if an event reads it
+            ns.pop(_py_name(name), None)
+
+    def expr_of(src, where):
+        try:
+            return sympy.sympify(
+                eval(_xpp_expr_to_python(src), ns)  # noqa: S307
+            )
+        except XPPParseError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise UnsupportedXPPFeatureError(
+                f"{where} on {model_name} has no symbolic form "
+                f"({type(exc).__name__}: {exc}): {src!r}"
+            ) from exc
+
+    def names_in(expr):
+        return {s.name for s in expr.free_symbols if s is not TIME}
+
+    events = []
+    for i, (sign, condition, assigns) in enumerate(parsed.globals):
+        where = f"global {i + 1}"
+        trigger = _crossing(sign * expr_of(condition, f"{where} condition"))
+        read = names_in(trigger)
+        if read & states:
+            log.warning(
+                "%s on %s is triggered by the state (%s): it fires at the "
+                "first sync point after the crossing, where XPPAUT "
+                "interpolates to the crossing itself, so macro_dt sets how "
+                "late it is.",
+                where,
+                model_name,
+                condition,
+            )
+        latest: dict = {}  # variable -> its value so far in this event
+        values: dict = {}
+        for name, formula in assigns:
+            rhs = expr_of(formula, f"{where} assignment to {name!r}")
+            rhs = rhs.xreplace(latest)
+            read |= names_in(rhs)
+            values[name] = rhs
+            if name in states:
+                latest[symbols[name]] = rhs
+        read |= {name for name in values if name in states}
+        params = sorted((read | set(values)) & live)
+        species = sorted(read & states)
+        events.append(
+            SBMLEvent(
+                _name=f"{model_name}__global{i + 1}",
+                _trigger=trigger,
+                _assignments=tuple(values.items()),
+                _read_species=tuple(species),
+                _param_targets=tuple(params),
+                _target_defaults=tuple(
+                    (name, float(parsed.params[name]))
+                    for name in params
+                    if name in values
+                ),
+                _units=tuple((name, "dimensionless") for name in species),
+                crossing_only=True,
+            )
+        )
+    return tuple(events)
+
+
+# ---------------------------------------------------------------------------
 # Process wrapper
 # ---------------------------------------------------------------------------
 
@@ -515,6 +743,8 @@ class XPPProcess(ImportedODEProcess):
     _func_py: tuple[str, ...] = eqx.field(static=True, default=())
     _aux_names: tuple[str, ...] = eqx.field(static=True, default=())
     _aux_py: tuple[str, ...] = eqx.field(static=True, default=())
+    # The file's ``global`` events; a Composite expands them.
+    _events: tuple = eqx.field(static=True, default=())
     # XPP files carry no unit metadata, so native_time_seconds is supplied at
     # import (default 1.0 = the model runs on its own clock).
 
@@ -639,14 +869,17 @@ def process_from_xpp(
     -------
     XPPProcess with one EVOLVED port per state variable and every ``par``
     constant on its substitutable, calibratable :attr:`~XPPProcess.parameters`.
+    Its ``global`` events ride along and a Composite expands them into EVENT
+    processes; ``without_events()`` drops them.
 
     Raises
     ------
     XPPParseError
         If the file is malformed or an override names an unknown parameter.
     UnsupportedXPPFeatureError
-        If the file uses ``wiener``/``global``/``table``/``special`` or a
-        ``0=`` algebraic constraint.
+        If the file uses ``wiener``/``table``/``special``, a ``0=``
+        algebraic constraint, or a ``global`` that halts the run or tests
+        for an exact zero.
     """
     import os
 
@@ -711,6 +944,7 @@ def process_from_xpp(
     object.__setattr__(proc, "source_path", str(path))
     object.__setattr__(proc, "source_sha256", file_sha256(path))
     object.__setattr__(proc, "_published_parameters", published)
+    object.__setattr__(proc, "_events", _translate_globals(parsed, name))
     object.__setattr__(
         proc,
         "timescale",

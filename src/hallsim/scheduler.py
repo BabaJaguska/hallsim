@@ -505,6 +505,16 @@ def _varying_paths(state, keys, cols) -> list[str]:
     return [keys[cols[j]] for j in range(len(cols)) if spread[j] != 0.0]
 
 
+def _met_at_start(proc, t0, state, read_pairs):
+    """Whether an event that fires on a crossing only starts with its
+    condition met, so that the first sync point does not take a condition
+    that was never false for one that just turned true."""
+    if not getattr(proc, "crossing_only", False):
+        return False
+    view = {port: state[..., idx] for port, idx in read_pairs}
+    return jnp.asarray(proc.condition(t0, view), dtype=bool)
+
+
 def _batch_varies_only_on_assigned(composite, state, keys) -> list[str]:
     """The ASSIGNED paths a batch varies on, when it varies on nothing else.
 
@@ -1895,7 +1905,10 @@ class Scheduler:
             for name, proc in event_procs.items()
         }
 
-        was_active: dict[str, Any] = {n: False for n in event_procs}
+        was_active: dict[str, Any] = {
+            n: _met_at_start(proc, t0, state, event_idxs[n][0])
+            for n, proc in event_procs.items()
+        }
 
         save_dt = save_dt or macro_dt
         trajectory_ts: list[float] = [t0]
@@ -2669,6 +2682,13 @@ class Scheduler:
             group_rhs, write_idxs, integrators, state, t0
         )
         was_init = jnp.zeros((len(event_info),), dtype=bool)
+        if event_info:
+            was_init = jnp.stack(
+                [
+                    jnp.asarray(_met_at_start(proc, t0, state, reads))
+                    for _, proc, reads, _ in event_info
+                ]
+            )
         event_times_init = jnp.zeros(
             (n_macro, len(event_info)), dtype=state.dtype
         )

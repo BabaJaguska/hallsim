@@ -20,10 +20,14 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import logging
 from typing import Any, NamedTuple
 
 import equinox as eqx
+import jax
 import jax.numpy as jnp
+
+log = logging.getLogger(__name__)
 
 
 def _as_traced(value):
@@ -304,6 +308,61 @@ def identity(annotations) -> dict[str, str]:
     return out
 
 
+class _RecordingView(dict):
+    """A port view that remembers which ports were read. Iterating it, copying
+    or merging it, or listing its keys, values or items, counts as reading
+    every port."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.read: set = set()
+        self.everything = False
+
+    def __getitem__(self, port):
+        self.read.add(port)
+        return super().__getitem__(port)
+
+    def get(self, port, default=None):
+        self.read.add(port)
+        return super().get(port, default)
+
+    def __iter__(self):
+        self.everything = True
+        return super().__iter__()
+
+    def keys(self):
+        self.everything = True
+        return super().keys()
+
+    def values(self):
+        self.everything = True
+        return super().values()
+
+    def items(self):
+        self.everything = True
+        return super().items()
+
+    def copy(self):
+        self.everything = True
+        return super().copy()
+
+    def __or__(self, other):
+        self.everything = True
+        return super().__or__(other)
+
+    def __ror__(self, other):
+        self.everything = True
+        return super().__ror__(other)
+
+    def pop(self, port, *default):
+        self.read.add(port)
+        return super().pop(port, *default)
+
+    def setdefault(self, port, default=None):
+        self.read.add(port)
+        return super().setdefault(port, default)
+
+
 class Port:
     """A single named connection point on a Process.
 
@@ -524,13 +583,41 @@ class Process(eqx.Module):
                 out[f.name] = value
         return out
 
+    def assignment_reads(self) -> frozenset:
+        """Ports :meth:`assign` reads, found by tracing it once on abstract
+        values. A port only :meth:`derivative` reads is not among them. An
+        ``assign`` that iterates its state, or that the trace cannot follow,
+        is taken to read every port."""
+        schema = self.ports_schema()
+        dtype = jnp.result_type(1.0)
+        spec = {
+            p: jax.ShapeDtypeStruct(
+                () if s.width is None else (s.width,), dtype
+            )
+            for p, s in schema.items()
+        }
+        seen: dict = {}
+
+        def probe(values):
+            seen["view"] = view = _RecordingView(values)
+            return self.assign(0.0, view)
+
+        try:
+            jax.eval_shape(probe, spec)
+        except Exception as exc:  # noqa: BLE001 - the real trace reports it
+            log.debug("assign probe of %s failed (%s)", self, exc)
+            return frozenset(schema)
+        view = seen["view"]
+        return frozenset(schema) if view.everything else frozenset(view.read)
+
     def port_dependencies(self) -> dict:
         """``{port: frozenset(ports)}`` — for each port this process writes
         or assigns, the ports its value can depend on: the sparsity of its
         Jacobian. Read off the free symbols of :meth:`reaction_channels`,
         :meth:`rate_rules` and :meth:`assignment_rules`. A written port with
         no symbolic form depends on every port the process reads, which is
-        exact for an opaque process and dense only on its own block."""
+        exact for an opaque process and dense only on its own block; an
+        ASSIGNED one with no rule depends on :meth:`assignment_reads`."""
         import sympy
 
         schema = self.ports_schema()
@@ -569,11 +656,16 @@ class Process(eqx.Module):
         assigned = frozenset(
             p for p, s in schema.items() if s.role is PortRole.ASSIGNED
         )
+        opaque = (
+            readable & self.assignment_reads() - assigned
+            if assigned - rules.keys()
+            else frozenset()
+        )
         for p in assigned:
             # Not on this process's own assigned ports: one `assign` call
             # produces them all from the same inputs, so none is an input to
             # another, and claiming otherwise reads as an algebraic cycle.
-            out[p] = reads(rules[p]) if p in rules else readable - assigned
+            out[p] = reads(rules[p]) if p in rules else opaque
         return out
 
     # --- Interface: ASSIGNED (algebraic) -------------------------------------
