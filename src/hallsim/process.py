@@ -668,6 +668,19 @@ class Process(eqx.Module):
             out[p] = reads(rules[p]) if p in rules else opaque
         return out
 
+    def element_dependencies(self) -> dict:
+        """``{(written_port, read_port): (rows, cols)}`` — within a pair of
+        ports :meth:`port_dependencies` lists, which elements of the written
+        block depend on which elements of the read one, as two integer arrays
+        of element positions: a lattice lists each cell against itself and
+        its neighbours.
+
+        A pair left out counts every element against every element, so
+        declaring nothing is always correct and costs a derivative pass per
+        column wherever the Jacobian is formed. A declared pair is checked
+        against the derivative itself before it is relied on."""
+        return {}
+
     # --- Interface: ASSIGNED (algebraic) -------------------------------------
 
     def assign(

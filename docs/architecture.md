@@ -67,6 +67,20 @@ V = result.ys[..., tissue.port_columns("tissue", "V")]  # (time, cell)
 V = V.reshape(-1, 4, 4, 4)  # cells back on the lattice, in element order
 ```
 
+A block that couples its elements sparsely, a cell with its neighbours, says
+so in `element_dependencies()`: for a pair of its ports, the element
+positions that depend on each other. The Jacobian's pattern is then the
+lattice's own, and the stiffness bound that routes the solver takes one
+derivative pass per colour of that pattern, whatever the number of cells. A
+pair left undeclared counts every element against every other and is walked
+column by column; a declaration the derivative contradicts is reported and
+not used.
+
+Element mappings also follow calculated (`ASSIGNED`) blocks through chained
+rules. Stiffness analysis bounds pattern construction, including expansion
+through those rules; an oversized pattern uses the column-by-column fallback.
+Element indices must be integer-valued and within their respective ports.
+
 **Process kinds:**
 - `CONTINUOUS` (default) — `derivative(t, state) -> dy/dt`, solved by Diffrax.
 - `DISCRETE` — `update(t, state) -> delta`, called every `dt_step` seconds.

@@ -357,33 +357,135 @@ class JacobianPattern:
         return int(self.rows.size)
 
 
-def jacobian_pattern(composite, keys=None) -> JacobianPattern:
-    """Sparsity of the composite's flat RHS ``∂f/∂y`` over ``keys``, from
-    each process's :meth:`~hallsim.process.Process.port_dependencies`.
+class JacobianPatternTooLarge(StructureError):
+    """The dependency pattern exceeds the caller's allocation budget."""
+
+
+def _element_pair(proc_name, pair, declared, n_out, n_in):
+    """A declared ``(rows, cols)`` as two checked index arrays."""
+    arrays = []
+    for indices in declared:
+        values = np.asarray(indices).reshape(-1)
+        if values.dtype.kind not in "iu" and not (
+            values.dtype.kind == "f"
+            and np.all(np.isfinite(values))
+            and np.all(values == np.floor(values))
+        ):
+            raise StructureError(
+                f"{proc_name}.element_dependencies()[{pair!r}] "
+                "requires integer element positions"
+            )
+        if values.size and (
+            values.min() < 0 or values.max() >= max(n_out, n_in)
+        ):
+            raise StructureError(
+                f"{proc_name}.element_dependencies()[{pair!r}] names an element "
+                "outside its ports"
+            )
+        arrays.append(values.astype(np.int64))
+    rows, cols = arrays
+    if rows.shape != cols.shape:
+        raise StructureError(
+            f"{proc_name}.element_dependencies()[{pair!r}] pairs "
+            f"{rows.size} rows with {cols.size} columns"
+        )
+    if rows.size and (
+        rows.min() < 0
+        or cols.min() < 0
+        or rows.max() >= n_out
+        or cols.max() >= n_in
+    ):
+        raise StructureError(
+            f"{proc_name}.element_dependencies()[{pair!r}] names an element "
+            f"outside its ports, which hold {n_out} and {n_in}"
+        )
+    return rows, cols
+
+
+def jacobian_entries(
+    composite, keys=None, *, max_entries=None
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(rows, cols)`` where the composite's flat RHS ``∂f/∂y`` can be
+    non-zero over ``keys``, each entry once and uncoloured. Port to port
+    from :meth:`~hallsim.process.Process.port_dependencies`, and element to
+    element wherever a process declares
+    :meth:`~hallsim.process.Process.element_dependencies`.
 
     An ASSIGNED path is overwritten by its rule before the derivative pass,
     so a dependence on it is a dependence on whatever the rule reads,
     followed through chained rules; the column of the assigned slot itself
-    is empty.
+    is empty. ``max_entries`` bounds intermediate dependency entries as
+    well as assignment-chain expansion, raising JacobianPatternTooLarge
+    before an oversized pattern is materialised.
     """
     keys = composite.store_keys() if keys is None else list(keys)
     idx = {k: i for i, k in enumerate(keys)}
-    evolved: dict[int, set[int]] = defaultdict(set)
+    ev_rows: list[np.ndarray] = []
+    ev_cols: list[np.ndarray] = []
     assigned: dict[int, set[int]] = defaultdict(set)
+    entry_count = 0
+
+    def check_size(count):
+        if max_entries is not None and count > max_entries:
+            raise JacobianPatternTooLarge(
+                f"Jacobian dependency pattern exceeds {max_entries} entries"
+            )
+
     for name, proc in composite.continuous_processes().items():
         topo = composite.topology.get(name, {})
         schema = proc.ports_schema()
-        for port, deps in proc.port_dependencies().items():
-            cols = {idx[p] for d in deps for p in as_paths(topo[d])}
-            target = (
-                assigned if schema[port].role is PortRole.ASSIGNED else evolved
+        columns = {
+            port: np.asarray([idx[p] for p in as_paths(entry)], dtype=np.int64)
+            for port, entry in topo.items()
+        }
+        dependencies = proc.port_dependencies()
+        by_element = proc.element_dependencies()
+        stray = [
+            pair
+            for pair in by_element
+            if pair[1] not in dependencies.get(pair[0], ())
+        ]
+        if stray:
+            raise StructureError(
+                f"{name}.element_dependencies() declares {stray}, which "
+                "port_dependencies() does not list as a dependency"
             )
-            for path in as_paths(topo[port]):
-                target[idx[path]] |= cols
+        for port, deps in dependencies.items():
+            out = columns[port]
+            is_assigned = schema[port].role is PortRole.ASSIGNED
+            if is_assigned:
+                # Even a constant assignment must replace its saved slot.
+                for r in out:
+                    assigned[int(r)]
+            for d in deps:
+                read = columns[d]
+                declared = by_element.get((port, d))
+                if declared is None:
+                    entry_count += out.size * read.size
+                    check_size(entry_count)
+                    pair_rows = np.repeat(out, read.size)
+                    pair_cols = np.tile(read, out.size)
+                else:
+                    er, ec = _element_pair(
+                        name, (port, d), declared, out.size, read.size
+                    )
+                    entry_count += er.size
+                    check_size(entry_count)
+                    pair_rows, pair_cols = out[er], read[ec]
+                if is_assigned:
+                    for r, c in zip(pair_rows.tolist(), pair_cols.tolist()):
+                        assigned[r].add(c)
+                else:
+                    ev_rows.append(pair_rows)
+                    ev_cols.append(pair_cols)
+    rows = np.concatenate(ev_rows) if ev_rows else np.zeros(0, np.int64)
+    cols = np.concatenate(ev_cols) if ev_cols else np.zeros(0, np.int64)
 
     resolved: dict[int, set[int]] = {}
+    resolved_count = 0
 
     def resolve(a, trail=()):
+        nonlocal resolved_count
         if a in resolved:
             return resolved[a]
         if a in trail:
@@ -394,17 +496,32 @@ def jacobian_pattern(composite, keys=None) -> JacobianPattern:
         out: set[int] = set()
         for c in assigned[a]:
             out |= resolve(c, trail + (a,)) if c in assigned else {c}
+            check_size(resolved_count + len(out))
+        resolved_count += len(out)
         resolved[a] = out
         return out
 
-    rows, cols = [], []
-    for r, deps in evolved.items():
-        full: set[int] = set()
-        for c in deps:
-            full |= resolve(c) if c in assigned else {c}
-        rows.extend([r] * len(full))
-        cols.extend(sorted(full))
-    return JacobianPattern.from_entries(len(keys), rows, cols)
+    if assigned:
+        through = np.isin(cols, np.fromiter(assigned, dtype=np.int64))
+        extra_rows, extra_cols = [], []
+        direct_count = int(np.count_nonzero(~through))
+        for r, c in zip(rows[through].tolist(), cols[through].tolist()):
+            reads = resolve(c)
+            check_size(direct_count + len(extra_rows) + len(reads))
+            extra_rows.extend([r] * len(reads))
+            extra_cols.extend(reads)
+        rows = np.concatenate([rows[~through], np.asarray(extra_rows, int)])
+        cols = np.concatenate([cols[~through], np.asarray(extra_cols, int)])
+    if rows.size:
+        pairs = np.unique(np.stack([cols, rows], axis=1), axis=0)
+        cols, rows = pairs[:, 0], pairs[:, 1]
+    return rows.astype(np.int32), cols.astype(np.int32)
+
+
+def jacobian_pattern(composite, keys=None) -> JacobianPattern:
+    """:func:`jacobian_entries` with a colouring of its columns."""
+    n = len(composite.store_keys() if keys is None else keys)
+    return JacobianPattern.from_entries(n, *jacobian_entries(composite, keys))
 
 
 def terminal_states(composite, keys=None) -> tuple[int, ...]:

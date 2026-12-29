@@ -255,3 +255,67 @@ def test_a_start_built_from_defaults_matches_the_declared_one():
     assert batched.initial.shape == (2, 4)
     np.testing.assert_array_equal(batched.initial[:, 2], [1.0, 2.0])
     np.testing.assert_array_equal(batched.initial[:, 0], [3.0, 3.0])
+
+
+def test_a_start_takes_the_float_width_jax_is_set_to():
+    wide = _rated()
+    with jax.enable_x64(False):
+        narrow = _rated()
+        moved = narrow.with_initial({"r/x": 3.5})
+        assert narrow.initial.dtype == jnp.asarray(1.0).dtype == jnp.float32
+        assert moved.initial.dtype == jnp.float32
+        np.testing.assert_allclose(moved.initial, [1.0, 2.0, 10.0, 3.5])
+    assert wide.initial.dtype == jnp.float64
+    assert narrow.store_keys() == wide.store_keys()
+    np.testing.assert_allclose(narrow.initial, wide.initial)
+
+
+def test_the_same_processes_wired_differently_keep_their_own_order():
+    def wired(paths):
+        return Composite(
+            {"r": Rated()},
+            {"r": {"b": paths, "x": "r/x"}},
+            semantic_validation=False,
+        )
+
+    one = wired(("s/n1", "s/n02", "s/n2"))
+    other = wired(("s/n3", "s/n1", "s/n2"))
+    # Zero-padded spellings of one number tie on the number and are
+    # ordered by spelling.
+    assert one.store_keys() == ["r/x", "s/n1", "s/n02", "s/n2"]
+    assert other.store_keys() == ["r/x", "s/n1", "s/n2", "s/n3"]
+    np.testing.assert_array_equal(one.port_columns("r", "b"), [1, 2, 3])
+    np.testing.assert_array_equal(other.port_columns("r", "b"), [3, 1, 2])
+    for comp in (one, other):
+        assert comp.store_keys() == _order_from_wiring(comp)
+        assert comp.with_params({"r.k": 2.0}).store_keys() == comp.store_keys()
+
+
+def test_a_start_declared_at_construction_is_differentiable():
+    def end(x0):
+        comp = Composite(
+            {"r": Rated()}, initial={"r/x": x0}, semantic_validation=False
+        )
+        return Scheduler().run(comp, (0.0, 1.0), save_dt=1.0).get("r/x")[-1]
+
+    np.testing.assert_allclose(jax.grad(end)(7.0), np.exp(-0.5), rtol=1e-5)
+
+
+def test_a_shared_path_starts_from_its_writer_not_its_reader():
+    class Reads(Process):
+        def ports_schema(self):
+            return {
+                "seen": Port(role=PortRole.INPUT, default=99.0),
+                "y": Port(role=PortRole.EVOLVED, default=0.0),
+            }
+
+        def derivative(self, t, state):
+            return {"y": state["seen"]}
+
+    comp = Composite(
+        {"a": Reads(), "d": Decay()},
+        {"a": {"seen": "d/x", "y": "a/y"}, "d": {"x": "d/x"}},
+        semantic_validation=False,
+    )
+    assert comp.store_keys() == ["a/y", "d/x"]
+    np.testing.assert_array_equal(comp.initial, [0.0, 1.0])

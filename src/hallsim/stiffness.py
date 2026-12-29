@@ -19,6 +19,7 @@ state. The Scheduler resolves the verdict once and reuses it under tracing.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -28,6 +29,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from hallsim.config import DEFAULT_MAX_EXPLICIT_SUBSTEPS
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from hallsim.composite import Composite
@@ -79,17 +82,18 @@ ITERATIVE_EIGS_NCV = 256
 #: densely up to this size (about 20 s at 4096, once per plan, cached).
 DENSE_FALLBACK_MAX_DIM = 4096
 
-#: Colours the sparse Jacobian may need before the Gershgorin certificate
-#: switches from the coloured pass to a column-chunked one.
+#: Derivative passes the sparse Gershgorin certificate may take before it
+#: switches to the column-chunked one. A row holding more entries than this
+#: is read whole by one reverse pass and counts as one; the rest take one
+#: forward pass per colour of their columns.
 GERSHGORIN_MAX_COLOURS = 64
 
 #: Columns per chunk of the dense Gershgorin pass: one batched directional
 #: derivative per chunk, memory ``chunk × n`` rather than ``n × n``.
 GERSHGORIN_CHUNK = 256
 
-#: Entries the sparsity pattern may hold before it is not built at all: a
-#: block port declares every element against every other, and materialising
-#: that as a pattern is an ``n²`` Python list before any colouring.
+#: Allocation budget for dependency entries, including intermediate
+#: assignment-chain expansion. Larger patterns use the chunked column walk.
 GERSHGORIN_MAX_ENTRIES = 2_000_000
 
 
@@ -252,62 +256,112 @@ def _extremal_eigenvalues(
         ) from exc
 
 
-def _pattern_entries(composite) -> int:
-    """How many entries the composite's Jacobian pattern would hold, from
-    port widths alone — before any of them is materialised."""
-    from hallsim.store import as_paths
+def _sparse_gershgorin(composite, g, v0, idxs):
+    """``(diag, radius)`` of the group's Jacobian from its declared
+    sparsity, or ``None`` where that takes more passes than
+    ``GERSHGORIN_MAX_COLOURS`` or the declaration does not hold.
 
-    total = 0
-    for name, proc in composite.continuous_processes().items():
-        topo = composite.topology.get(name, {})
-        for port, deps in proc.port_dependencies().items():
-            width = len(as_paths(topo[port]))
-            total += width * sum(len(as_paths(topo[d])) for d in deps)
-    return total
+    Rows of at most that many entries share forward passes, one per colour
+    of their columns. A longer row, such as a pool every cell exchanges
+    with, would put every column in its own colour, and is read whole by
+    one reverse pass. One further forward pass along a random direction is
+    compared with the same product formed from the entries, and a row that
+    disagrees reads a state its process did not declare.
+    """
+    from hallsim.structure import (
+        JacobianPatternTooLarge,
+        colour_columns,
+        jacobian_entries,
+    )
+
+    n = int(idxs.size)
+    try:
+        rows, cols = jacobian_entries(
+            composite, max_entries=GERSHGORIN_MAX_ENTRIES
+        )
+    except JacobianPatternTooLarge:
+        return None
+    local = np.full(len(composite.store_keys()), -1, dtype=np.int64)
+    local[idxs] = np.arange(n)
+    rows, cols = local[rows], local[cols]
+    inside = (rows >= 0) & (cols >= 0)
+    rows, cols = rows[inside], cols[inside]
+    long_rows = np.flatnonzero(
+        np.bincount(rows, minlength=n) > GERSHGORIN_MAX_COLOURS
+    )
+    if long_rows.size > GERSHGORIN_MAX_COLOURS:
+        return None
+    short = ~np.isin(rows, long_rows)
+    rows, cols = rows[short], cols[short]
+    colour, n_colours = colour_columns(n, rows, cols)
+    if n_colours + long_rows.size > GERSHGORIN_MAX_COLOURS:
+        return None
+
+    dtype = v0.dtype
+    forward = jax.jit(jax.vmap(lambda sd: jax.jvp(g, (v0,), (sd,))[1]))
+    direction = np.random.default_rng(0).standard_normal(n)
+    seeds = np.zeros((n_colours + 1, n))
+    seeds[colour, np.arange(n)] = 1.0
+    seeds[-1] = direction
+    tangents = _concrete(forward(jnp.asarray(seeds, dtype=dtype)))
+    values = tangents[colour[cols], rows]
+    exact = tangents[-1]
+    product = np.zeros(n)
+    np.add.at(product, rows, values * direction[cols])
+    size = np.zeros(n)
+    np.add.at(size, rows, np.abs(values * direction[cols]))
+    diag = np.zeros(n)
+    radius = np.zeros(n)
+    on = rows == cols
+    diag[rows[on]] = values[on]
+    np.add.at(radius, rows[~on], np.abs(values[~on]))
+    if long_rows.size:
+        reverse = jax.jit(jax.vmap(lambda ct: jax.vjp(g, v0)[1](ct)[0]))
+        picks = np.zeros((long_rows.size, n))
+        picks[np.arange(long_rows.size), long_rows] = 1.0
+        whole = _concrete(reverse(jnp.asarray(picks, dtype=dtype)))
+        product[long_rows] = whole @ direction
+        size[long_rows] = np.abs(whole) @ np.abs(direction)
+        diag[long_rows] = whole[np.arange(long_rows.size), long_rows]
+        radius[long_rows] = np.abs(whole).sum(axis=1) - np.abs(diag[long_rows])
+    scale = size + np.abs(exact)
+    floor = float(scale.max()) * 1e-12 if n else 0.0
+    wrong = np.flatnonzero(np.abs(product - exact) > 1e-6 * (scale + floor))
+    if wrong.size:
+        keys = composite.store_keys()
+        names = [keys[int(idxs[i])] for i in wrong[:8]]
+        more = f" and {wrong.size - 8} more" if wrong.size > 8 else ""
+        log.warning(
+            "the declared Jacobian sparsity disagrees with the derivative "
+            "on %s%s: a process writing one of these reads a state its "
+            "port_dependencies() or element_dependencies() does not name. "
+            "The stiffness bound is formed column by column instead.",
+            names,
+            more,
+        )
+        return None
+    return diag, radius
 
 
 def _gershgorin_abscissa(composite, rhs, y0, idxs, t0: float):
     """An upper bound on the group's spectral abscissa from Gershgorin's
-    discs over its sparse Jacobian, formed in as many directional
-    derivatives as the pattern has colours — three for a chain, tens for a
-    reaction network. ``None`` when the pattern needs more colours than
-    the estimate it would replace."""
-    from hallsim.structure import colour_columns, jacobian_pattern
-
+    discs over its Jacobian. With a declared sparsity it takes a handful of
+    derivative passes (:func:`_sparse_gershgorin`); without one, or with one
+    that does not hold, it walks the columns."""
     idxs = np.asarray(idxs)
     n = int(idxs.size)
     g = _restricted_fn(rhs, y0, idxs, t0)
     v0 = y0[idxs]
+    sparse = _sparse_gershgorin(composite, g, v0, idxs)
+    if sparse is not None:
+        diag, radius = sparse
+        return float(np.max(radius - diag)) if n else 0.0
+    # No usable sparsity (a block port that declares no element pairs is
+    # every element against every other): walk the columns in chunks, one
+    # batched derivative per chunk, never holding n × n.
     batched = jax.jit(jax.vmap(lambda sd: jax.jvp(g, (v0,), (sd,))[1]))
     diag = np.zeros(n)
     radius = np.zeros(n)
-    n_colours = None
-    if _pattern_entries(composite) <= GERSHGORIN_MAX_ENTRIES:
-        pattern = jacobian_pattern(composite)
-        local = {int(gi): i for i, gi in enumerate(idxs)}
-        kept = [
-            (local[int(r)], local[int(c)])
-            for r, c in zip(pattern.rows, pattern.cols)
-            if int(r) in local and int(c) in local
-        ]
-        if not kept:
-            return 0.0
-        rows = np.asarray([r for r, _ in kept], dtype=np.int32)
-        cols = np.asarray([c for _, c in kept], dtype=np.int32)
-        colour, n_colours = colour_columns(n, rows, cols)
-    if n_colours is not None and n_colours <= GERSHGORIN_MAX_COLOURS:
-        seeds = np.zeros((n_colours, n))
-        seeds[colour, np.arange(n)] = 1.0
-        tangents = np.asarray(
-            _concrete(batched(jnp.asarray(seeds, dtype=v0.dtype)))
-        )
-        values = tangents[colour[cols], rows]
-        on = rows == cols
-        diag[rows[on]] = values[on]
-        np.add.at(radius, rows[~on], np.abs(values[~on]))
-        return float(np.max(radius - diag))
-    # No usable sparsity (a block port declares none): walk the columns in
-    # chunks, one batched derivative per chunk, never holding n × n.
     for start in range(0, n, GERSHGORIN_CHUNK):
         columns = np.arange(start, min(n, start + GERSHGORIN_CHUNK))
         seeds = np.zeros((GERSHGORIN_CHUNK, n))
